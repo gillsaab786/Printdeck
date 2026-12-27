@@ -18,12 +18,20 @@ struct PrintStartOptionsFields: View {
 }
 
 enum PrintLANAccent: String, CaseIterable, Identifiable {
-    case iceBlue, mint, lavender, silver, orange
+    case cyanogen, iceBlue, mint, lavender, silver, orange
 
     var id: String { rawValue }
 
+    /// The chosen one, for the Live Activity.
+    static var current: PrintLANAccent {
+        UserDefaults.standard.string(forKey: "printLANAccent").flatMap(PrintLANAccent.init(rawValue:)) ?? .cyanogen
+    }
+
+    var hex: String { String(format: "#%02X%02X%02X", rgb.red, rgb.green, rgb.blue) }
+
     var name: String {
         switch self {
+        case .cyanogen: "Cyanogen"
         case .iceBlue: L("IJsblauw")
         case .mint: L("Mint")
         case .lavender: L("Lavendel")
@@ -34,6 +42,7 @@ enum PrintLANAccent: String, CaseIterable, Identifiable {
 
     var rgb: (red: UInt8, green: UInt8, blue: UInt8) {
         switch self {
+        case .cyanogen: (0, 212, 245)
         case .iceBlue: (112, 191, 255)
         case .mint: (89, 217, 192)
         case .lavender: (183, 161, 255)
@@ -51,6 +60,7 @@ enum PrintLANAccent: String, CaseIterable, Identifiable {
     var tint: Color {
         let light: UIColor
         switch self {
+        case .cyanogen: light = UIColor(red: 0.00, green: 0.38, blue: 0.46, alpha: 1)
         case .iceBlue: light = UIColor(red: 0.10, green: 0.35, blue: 0.58, alpha: 1)
         case .mint: light = UIColor(red: 0.04, green: 0.40, blue: 0.32, alpha: 1)
         case .lavender: light = UIColor(red: 0.36, green: 0.25, blue: 0.62, alpha: 1)
@@ -63,7 +73,7 @@ enum PrintLANAccent: String, CaseIterable, Identifiable {
 }
 
 private struct PrintLANAccentKey: EnvironmentKey {
-    static let defaultValue = PrintLANAccent.iceBlue
+    static let defaultValue = PrintLANAccent.cyanogen
 }
 
 extension EnvironmentValues {

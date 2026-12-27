@@ -1,15 +1,19 @@
 import ActivityKit
+import Combine
 import Foundation
 import UserNotifications
 
 /// Carries the printer's reports to the Live Activity and to notifications.
 @MainActor
-final class PrintUpdates {
+final class PrintUpdates: ObservableObject {
     static var supportsLiveActivities: Bool {
         Bundle.main.object(forInfoDictionaryKey: "NSSupportsLiveActivities") as? Bool == true
     }
 
     private static let finishReminder = "print-finish-estimate"
+
+    /// Why no Live Activity shows, for the settings.
+    @Published private(set) var problem: String?
 
     private var previousState: String?
     private var previousSerial: String?
@@ -33,16 +37,29 @@ final class PrintUpdates {
 
     // MARK: Live Activity
 
+    static let clearKey = "printDeckGlassClear"
+
+    private static var clear: Double {
+        min(1, max(0, UserDefaults.standard.object(forKey: clearKey) as? Double ?? 0.4))
+    }
+
     private func updateActivity(_ status: PrinterStatus, serial: String, printer: String, foreground: Bool, shown: Bool) {
         let state = activityState(for: status, serial: serial)
         let active = status.isPrintInProgress && shown && Self.supportsLiveActivities &&
             ActivityAuthorizationInfo().areActivitiesEnabled
+        if shown, !ActivityAuthorizationInfo().areActivitiesEnabled {
+            problem = "Live Activities are off for PrintDeck (iPhone Settings › PrintDeck)."
+        } else if problem?.hasPrefix("Live Activities") == true {
+            problem = nil
+        }
         let before = delivery
         // One after another, so that a late update cannot overtake the end of the print.
         delivery = Task {
             await before?.value
             let activities = Activity<PrintActivityAttributes>.activities
-            let existing = activities.first { $0.attributes.serial == serial && $0.activityState != .ended && $0.activityState != .dismissed }
+            var existing = activities.first { $0.attributes.serial == serial && $0.activityState != .ended && $0.activityState != .dismissed }
+            // iOS ends an activity after eight hours: opening the app gives a long print a new one.
+            if active, foreground, let old = existing, Date().timeIntervalSince(old.attributes.created) > 3600 { existing = nil }
             for activity in activities where active && activity.id != existing?.id {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
@@ -55,9 +72,13 @@ final class PrintUpdates {
                     lastState = state
                 } else if foreground {
                     // iOS starts a Live Activity only while the app is on the screen.
-                    let attributes = PrintActivityAttributes(printer: printer, serial: serial)
-                    if (try? Activity.request(attributes: attributes, content: content, pushType: nil)) != nil {
+                    let attributes = PrintActivityAttributes(printer: printer, serial: serial, created: Date())
+                    do {
+                        _ = try Activity.request(attributes: attributes, content: content, pushType: nil)
                         lastState = state
+                        problem = nil
+                    } catch {
+                        problem = error.localizedDescription
                     }
                 }
             } else if let existing {
@@ -98,7 +119,8 @@ final class PrintUpdates {
             finishAt: finish, startedAt: started, minutesLeft: status.minutesRemaining,
             layer: status.layerLabel,
             note: status.isPaused ? status.pauseReason(deviceType: String(serial.prefix(3))) : nil,
-            ended: ended, updatedAt: now
+            paused: status.isPaused, ended: ended, updatedAt: now,
+            accent: PrintLANAccent.current.hex, clear: Self.clear
         )
     }
 

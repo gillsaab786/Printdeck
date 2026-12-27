@@ -14,7 +14,7 @@ public struct BambuPrinterTab: View {
 private struct BambuPrinterScreen: View {
     @ObservedObject var hub: BambuHub
     @ObservedObject var connection: PrinterConnection
-    @AppStorage("printLANAccent") private var accent: PrintLANAccent = .mint
+    @AppStorage("printLANAccent") private var accent: PrintLANAccent = .cyanogen
     @AppStorage("printLANPrintDefaults") private var printDefaults = PrinterStartOptions()
     @State private var showingNotice = false
 

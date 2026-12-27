@@ -16,10 +16,17 @@ struct PrintActivityAttributes: ActivityAttributes {
         var minutesLeft: Int?
         var layer: String?
         var note: String?
+        var paused: Bool
         var ended: Bool
         var updatedAt: Date
+        /// The app's accent colour, "#RRGGBB".
+        var accent: String
+        /// How see-through the glass is, 0 (solid) to 1 (clear), as in Now Feed+.
+        var clear: Double
     }
 
     let printer: String
     let serial: String
+    /// iOS ends a Live Activity after eight hours; the app renews an old one when it is opened.
+    let created: Date
 }

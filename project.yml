@@ -48,6 +48,8 @@ targets:
     platform: iOS
     sources:
       - path: app/Sources
+      # Pause and Resume on the Live Activity, which iOS runs in the app itself.
+      - path: widget/PrintControlIntent.swift
       # The app's strings in every language of the Android version
       # (scripts/generate-strings.py), which also gives the app its localizations.
       - path: app/Resources
@@ -132,7 +134,7 @@ targets:
         # address of its own. An archive needs an https:// address ("Check the
         # source code address"): set here or with ORCINUS_SOURCE_URL=https://...
         # The Android version's address is not this build's source.
-        ORCINUS_SOURCE_URL: "https://github.com/gillsaab786/PrintDeck"
+        ORCINUS_SOURCE_URL: "https://github.com/gillsaab786/Printdeck"
         TARGETED_DEVICE_FAMILY: "1,2"
         # OpenGL ES is deprecated on iOS; the app draws with it on purpose.
         OTHER_SWIFT_FLAGS: "$(inherited) -Xcc -DGLES_SILENCE_DEPRECATION"
@@ -236,6 +238,7 @@ targets:
       - sdk: libz.tbd
       - sdk: SystemConfiguration.framework
       - sdk: Security.framework
+      - sdk: CoreLocation.framework
     settings:
       base:
         SWIFT_VERSION: "5.0"

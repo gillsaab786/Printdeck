@@ -18,7 +18,7 @@ struct PrinterView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .body) private var settingRowHeight: CGFloat = 44
     @Environment(\.printLANAccent) private var accent
-    @AppStorage("printLANAccent") private var selectedAccent: PrintLANAccent = .mint
+    @AppStorage("printLANAccent") private var selectedAccent: PrintLANAccent = .cyanogen
     @AppStorage("printerHost") private var host = ""
     @AppStorage("printerSerial") private var serial = ""
     @AppStorage("printerModel") private var model = ""
@@ -26,7 +26,6 @@ struct PrinterView: View {
     @AppStorage("printerAutoPlayCamera") private var autoPlayCamera = false
     @AppStorage("printLANLiveActivity") private var liveActivity = true
     @AppStorage("printLANPrintAlerts") private var printAlerts = true
-    @AppStorage(PrintKeepAlive.enabledKey) private var keepUpdating = true
     @State private var alertsDenied = false
     @State private var diagnosticLogToClear: String?
     @State private var autoPlayDismissed = false
@@ -922,6 +921,7 @@ struct PrinterView: View {
         Section {
             if PrintUpdates.supportsLiveActivities {
                 Toggle("Live Activities", isOn: $liveActivity)
+                PrintActivityOptions(updates: BambuHub.shared.updates)
             } else {
                 LabeledContent("Live Activities", value: L("Niet beschikbaar in deze versie"))
             }
@@ -937,14 +937,14 @@ struct PrinterView: View {
                     alertsDenied = false
                 }
             }))
-            Toggle("Keep updating in the background", isOn: $keepUpdating)
+            PrintKeepAliveOptions(keepAlive: BambuHub.shared.keepAlive)
             if alertsDenied, let settingsURL = URL(string: UIApplication.openSettingsURLString) {
                 Link(L("Open iOS-instellingen voor meldingen"), destination: settingsURL)
             }
         } header: {
             Text(L("Meldingen"))
         } footer: {
-            Text("The time left keeps counting down by itself. With background updates on, the app stays awake while a print runs, so progress, pauses and changes to the finish time also reach the Dynamic Island and Lock Screen. Swiping the app away stops these updates.")
+            Text("The time left always keeps counting. Staying open also brings progress, pauses and a changed finish time while you use other apps. Swiping the app away stops that.")
         }
     }
 

@@ -20,6 +20,10 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Keeps PrintDeck open during a print, if you turn it on. Your location is not used or kept.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Keeps PrintDeck open during a print, if you turn it on. Your location is not used or kept.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>PrintDeck reaches your 3D printers on the local network to show their pages, send them G-code and find them.</string>
 	<!-- The Bonjour services the printer dialog's Browse looks for through the
@@ -270,6 +274,7 @@
 	<array>
 		<!-- Keeps the printer's reports coming while a print runs (bambu/Sources/PrintKeepAlive.swift). -->
 		<string>audio</string>
+		<string>location</string>
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>

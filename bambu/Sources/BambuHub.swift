@@ -10,8 +10,10 @@ public final class BambuHub: ObservableObject {
     public static let shared = BambuHub()
 
     let connection = PrinterConnection()
-    private let updates = PrintUpdates()
-    private let keepAlive = PrintKeepAlive()
+    let updates = PrintUpdates()
+    let keepAlive = PrintKeepAlive()
+    /// Pause or Resume tapped on the Live Activity, until the printer is reached.
+    private var control: (resume: Bool, until: Date)?
     private var watching: Set<AnyCancellable> = []
 
     @Published var job: PrinterJob?
@@ -45,10 +47,40 @@ public final class BambuHub: ObservableObject {
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.becameActive() }
             .store(in: &watching)
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in self?.keepAlive.lifecycle(background: true) }
+            .store(in: &watching)
+        NotificationCenter.default.publisher(for: Notification.Name("PrintDeckControl"))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                guard let resume = note.userInfo?["resume"] as? Bool else { return }
+                self?.control(resume: resume)
+            }
+            .store(in: &watching)
+        keepAlive.lifecycle(background: UIApplication.shared.applicationState == .background)
         reconnect()
     }
 
+    private func control(resume: Bool) {
+        control = (resume, Date().addingTimeInterval(20))
+        if connection.phase == .connected { connection.refresh() } else { reconnect() }
+    }
+
+    /// Runs on the report after the tap, so it acts on what the printer does now.
+    private func runControl(_ status: PrinterStatus) {
+        guard let control else { return }
+        guard control.until > Date() else {
+            self.control = nil
+            return
+        }
+        guard connection.phase == .connected else { return }
+        self.control = nil
+        if control.resume, status.isPaused { connection.send(.resume) }
+        if !control.resume, status.isPrinting { connection.send(.pause) }
+    }
+
     private func becameActive() {
+        keepAlive.lifecycle(background: false)
         follow(connection.status)
         if connection.phase == .connected { connection.refresh() } else { reconnect() }
     }
@@ -62,7 +94,7 @@ public final class BambuHub: ObservableObject {
 
     private func follow(_ status: PrinterStatus?) {
         guard let status, let serial = connection.selectedPrinterSerial else {
-            keepAlive.set(false)
+            keepAlive.report(printing: false)
             return
         }
         updates.receive(
@@ -71,7 +103,9 @@ public final class BambuHub: ObservableObject {
             liveActivity: flag("printLANLiveActivity"), alerts: flag("printLANPrintAlerts"),
             stoppedByUser: connection.stopFeedback == .ended
         )
-        keepAlive.set(status.isPrintInProgress)
+        keepAlive.report(printing: status.isPrintInProgress)
+        // $status tells before the connection holds the new status; the command needs it held.
+        if control != nil { DispatchQueue.main.async { self.runControl(status) } }
     }
 
     /// The slicer hands over a sliced plate (.gcode.3mf) in a folder of its own, which goes with the job.
