@@ -1,0 +1,41 @@
+name: Quick check
+
+# The printer module and the Live Activity alone, without the slicing engine: minutes, not an hour.
+on:
+  push:
+    branches: [quick-check]
+  workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install --quiet xcodegen ninja
+      - uses: actions/cache@v4
+        id: transfer
+        with:
+          path: bambu/Vendor
+          key: transfer-${{ hashFiles('scripts/ci/build-transfer.sh') }}
+      - if: steps.transfer.outputs.cache-hit != 'true'
+        run: |
+          command -v ninja || brew install --quiet ninja
+          bash scripts/ci/build-transfer.sh "$RUNNER_TEMP/transfer"
+      - name: Compile
+        run: |
+          xcodebuild -version
+          python3 scripts/ci/check-project.py > check.yml
+          xcodegen generate --spec check.yml
+          status=0
+          xcodebuild build -project Check.xcodeproj -scheme Check -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/check \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > check.log 2>&1 || status=$?
+          grep -E 'error:|\*\* BUILD' check.log | sort -u | head -80 || true
+          [ $status = 0 ] || tail -30 check.log
+          grep -E 'error:' check.log | sort -u | head -12 | sed 's/^/::error::/' || true
+          exit $status
