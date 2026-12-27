@@ -1,0 +1,123 @@
+name: Build iPhone app
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "store/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 350
+    env:
+      # The runner has 3 cores and 7 GB; more compilers at once run out of memory.
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Install build tools
+        run: |
+          brew update --quiet
+          for tool in cmake ninja autoconf automake libtool texinfo xcodegen; do
+            brew list "$tool" >/dev/null 2>&1 || brew install --quiet "$tool"
+          done
+
+      # The slicing engine takes most of the time and changes only with engine/ or upstream/.
+      - name: Restore the slicing engine
+        id: engine
+        uses: actions/cache/restore@v4
+        with:
+          path: slicing/Frameworks
+          key: engine-${{ hashFiles('engine/**', 'upstream/*.lock.json', 'upstream/android/**', 'scripts/engine.sh', 'scripts/ci/package-engine-device.sh') }}
+
+      - name: Restore the engine's libraries
+        if: steps.engine.outputs.cache-hit != 'true'
+        id: deps
+        uses: actions/cache/restore@v4
+        with:
+          path: engine/build/deps-ios-device/prefix
+          key: deps-${{ hashFiles('engine/deps/**', 'engine/cmake/**', 'upstream/orca.lock.json') }}
+
+      - name: Build the engine's libraries
+        if: steps.engine.outputs.cache-hit != 'true' && steps.deps.outputs.cache-hit != 'true'
+        run: scripts/engine.sh --stage deps --platform device
+
+      - name: Keep the engine's libraries
+        if: steps.engine.outputs.cache-hit != 'true' && steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: engine/build/deps-ios-device/prefix
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      - name: Build the slicing engine
+        if: steps.engine.outputs.cache-hit != 'true'
+        run: bash scripts/ci/package-engine-device.sh
+
+      - name: Keep the slicing engine
+        if: steps.engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: slicing/Frameworks
+          key: ${{ steps.engine.outputs.cache-primary-key }}
+
+      - name: Restore the printer upload library
+        id: transfer
+        uses: actions/cache@v4
+        with:
+          path: bambu/Vendor
+          key: transfer-${{ hashFiles('scripts/ci/build-transfer.sh') }}
+
+      - name: Build the printer upload library
+        if: steps.transfer.outputs.cache-hit != 'true'
+        run: bash scripts/ci/build-transfer.sh "$RUNNER_TEMP/transfer"
+
+      - name: Build the app
+        run: |
+          xcodegen generate
+          status=0
+          xcodebuild build -project PrintDeck.xcodeproj -scheme Orcinus -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            > build.log 2>&1 || status=$?
+          grep -E 'error:|\*\* BUILD' build.log | sort -u | head -80 || true
+          exit $status
+
+      - name: Package the IPA
+        run: |
+          app="build/DerivedData/Build/Products/Release-iphoneos/PrintDeck.app"
+          test -d "$app/PlugIns/PrintLiveWidget.appex"
+          test -f "$app/Bambu/BambuPrinterCA.pem"
+          test -d "$app/orca/resources/profiles/BBL"
+          mkdir -p Payload && cp -R "$app" Payload/
+          zip -qry PrintDeck.ipa Payload
+          ls -lh PrintDeck.ipa
+
+      - name: Keep the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Publish the IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest PrintDeck.ipa --target "$GITHUB_SHA" --title "PrintDeck build ${{ github.run_number }}" \
+            --notes "Unsigned IPA for Sideloadly. Commit $GITHUB_SHA."

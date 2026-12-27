@@ -1,0 +1,22 @@
+.DS_Store
+
+# Engine build trees: dependency prefixes, downloads, engine and test binaries.
+engine/build/
+
+# The engine packaged for the app (scripts/package-engine.sh) and the Xcode
+# project XcodeGen generates from project.yml.
+# The engine framework scripts/package-engine.sh builds; also a link to it in a worktree.
+/slicing/Frameworks
+/PrintDeck.xcodeproj/
+# The Firebase project's configuration of the published builds; builds without it have Analytics and Crashlytics off.
+/app/GoogleService-Info.plist
+# Xcode and Swift Package Manager.
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+.build/
+
+# curl and Mbed TLS (scripts/ci/build-transfer.sh).
+/bambu/Vendor/

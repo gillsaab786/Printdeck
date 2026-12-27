@@ -1,0 +1,284 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>OrcinusSourceURL</key>
+	<string>$(ORCINUS_SOURCE_URL)</string>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<false/>
+	<!-- The launch screen until the first frame: the background of the splash screen,
+	     whose icon the app then prints on it (SplashScreen.swift). -->
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+	<!-- Printers are reached at the address the user gives, most over plain HTTP on
+	     the local network, as the Android version's usesCleartextTraffic allows. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>PrintDeck reaches your 3D printers on the local network to show their pages, send them G-code and find them.</string>
+	<!-- The Bonjour services the printer dialog's Browse looks for through the
+	     system's mDNS: OctoPrint's, which the hosts built on it announce too
+	     (BrowsePrintHostsUseCase.lookup()). -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_octoprint._tcp</string>
+	</array>
+	<!-- The files Plater::load_files() takes, which another app opens with the app or
+	     shares with it, as MainActivity's VIEW, SEND and SEND_MULTIPLE filters take them:
+	     models (STL, OBJ, STEP, AMF, glTF, SVG), projects (3MF), ZIP archives and G-code.
+	     The Android filters go by MIME type; iOS goes by the file's type, which the
+	     system declares for STL, OBJ, glTF, SVG and ZIP, and the app for the others
+	     (UTImportedTypeDeclarations). The ranks are OrcaSlicer's for macOS. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>STL</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.standard-tesselated-geometry-format</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>OBJ</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.geometry-definition-format</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>3MF</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>app.orcinus.3mf</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>STEP</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>app.orcinus.step</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>AMF</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>app.orcinus.amf</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>glTF</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.khronos.glb</string>
+				<string>org.khronos.gltf</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>SVG</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.svg-image</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>ZIP</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.zip-archive</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>GCODE</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>app.orcinus.gcode</string>
+			</array>
+		</dict>
+	</array>
+	<!-- The types of those files that iOS does not declare, by the extensions
+	     Plater::load_files() matches (pattern_drop, pattern_gcode_drop) and the MIME
+	     types of the Android filters. No other app owns them, so they are imported
+	     under the app's name: an app that exports one of them takes the files over. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>app.orcinus.3mf</string>
+			<key>UTTypeDescription</key>
+			<string>3MF</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.3d-content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>3mf</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>model/3mf</string>
+					<string>application/vnd.ms-package.3dmanufacturing-3dmodel+xml</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>app.orcinus.step</string>
+			<key>UTTypeDescription</key>
+			<string>STEP</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.3d-content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>step</string>
+					<string>stp</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>model/step</string>
+					<string>application/step</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>app.orcinus.amf</string>
+			<key>UTTypeDescription</key>
+			<string>AMF</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.3d-content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>amf</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-amf</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>app.orcinus.gcode</string>
+			<key>UTTypeDescription</key>
+			<string>G-code</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>gcode</string>
+					<string>g</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>text/x.gcode</string>
+					<string>text/x-gcode</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<!-- Encryption: HTTPS and hashes of the system (CryptoKit), and of OpenSSL only its MD5,
+	     which the engine writes into the G-code and 3MF files. The answer App Store
+	     Connect would otherwise ask for at every upload. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!-- A file another app hands over is read where it is, as the Android version
+	     reads the content URI it is given and OrcaSlicer the path: its reference
+	     keeps the app's access to it (AppDocumentAccess), rather than a copy in
+	     the app's Documents/Inbox. -->
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<!-- A mouse's and a trackpad's presses come as the pointer's own touches
+	     (UITouch.TouchType.indirectPointer), which the 3D view takes as the
+	     desktop takes a mouse's buttons (PlateView's mouseGesture()), and not as
+	     a finger's. -->
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<!-- A slice and an upload to a printer go on once the app is left, with the
+	     system's progress and its Cancel, as the Android version's slicing and
+	     network services do with their notifications (ContinuedWork.swift, iOS 26). -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<!-- Keeps the printer's reports coming while a print runs (bambu/Sources/PrintKeepAlive.swift). -->
+		<string>audio</string>
+	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).slicing.*</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).upload.*</string>
+	</array>
+</dict>
+</plist>
