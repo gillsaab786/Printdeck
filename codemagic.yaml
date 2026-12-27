@@ -1,0 +1,54 @@
+# The backup for .github/workflows/build-ios.yml. It has no push trigger, so that it uses the
+# free minutes only when started by hand: Codemagic > Printdeck > Start new build.
+workflows:
+  ios-printdeck:
+    name: PrintDeck iOS (unsigned IPA for Sideloadly)
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+    cache:
+      cache_paths:
+        - $CM_BUILD_DIR/slicing/Frameworks
+        - $CM_BUILD_DIR/bambu/Vendor
+    scripts:
+      - name: Install build tools
+        script: |
+          for tool in cmake ninja autoconf automake libtool texinfo xcodegen; do
+            brew list "$tool" >/dev/null 2>&1 || brew install --quiet "$tool"
+          done
+          git submodule update --init --depth 1 upstream/OrcaSlicer
+      - name: Slicing engine (slow the first time, then cached)
+        script: |
+          key="$(git ls-files -s engine upstream scripts/engine.sh scripts/ci/package-engine-device.sh | shasum | cut -d' ' -f1)"
+          if [ "$(cat slicing/Frameworks/key 2>/dev/null)" = "$key" ]; then echo "From the cache"; exit 0; fi
+          scripts/engine.sh --stage deps --platform device
+          bash scripts/ci/package-engine-device.sh
+          echo "$key" > slicing/Frameworks/key
+      - name: Printer upload library
+        script: |
+          key="$(shasum scripts/ci/build-transfer.sh | cut -d' ' -f1)"
+          if [ "$(cat bambu/Vendor/key 2>/dev/null)" = "$key" ]; then echo "From the cache"; exit 0; fi
+          bash scripts/ci/build-transfer.sh "$HOME/transfer"
+          echo "$key" > bambu/Vendor/key
+      - name: Build the app
+        script: |
+          xcodegen generate
+          status=0
+          xcodebuild build -project PrintDeck.xcodeproj -scheme Orcinus -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            > build.log 2>&1 || status=$?
+          grep -E 'error:|\*\* BUILD' build.log | sort -u | head -80 || true
+          exit $status
+      - name: Package the IPA
+        script: |
+          app="build/DerivedData/Build/Products/Release-iphoneos/PrintDeck.app"
+          test -d "$app/PlugIns/PrintLiveWidget.appex"
+          mkdir -p Payload && cp -R "$app" Payload/
+          zip -qry PrintDeck.ipa Payload
+          ls -lh PrintDeck.ipa
+    artifacts:
+      - PrintDeck.ipa
+      - build.log
