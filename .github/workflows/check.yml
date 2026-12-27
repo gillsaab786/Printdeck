@@ -46,7 +46,7 @@ jobs:
           bash scripts/ci/stand-in-engine.sh
           xcodegen generate
           xcodebuild build -project PrintDeck.xcodeproj -scheme Orcinus -configuration Debug \
-            -destination 'generic/platform=iOS' -derivedDataPath build/app \
+            -destination 'generic/platform=iOS' -derivedDataPath build/app -IDEBuildingContinueBuildingAfterErrors=YES \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" SWIFT_COMPILATION_MODE=incremental > app.log 2>&1 || true
           grep -E 'error:|Undefined symbols|\*\* BUILD' app.log | sort -u | head -80 || true
           grep -E 'BUILD FAILED' -A25 app.log | head -40 || true

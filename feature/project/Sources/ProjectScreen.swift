@@ -184,7 +184,8 @@ private struct ModelAccessories: View {
             (catalog.translate("Assembly Guide"), info.filesIn(.assemblyGuide)),
             (catalog.translate("Other"), info.filesIn(.others)),
         ]
-        Text(catalog.translate("Accessories") + " (" + String(groups.reduce(0) { $0 + $1.1.count }) + ")")
+        let count: Int = groups.map(\.1.count).reduce(0, +)
+        Text("\(catalog.translate("Accessories")) (\(count))" as String)
             .foregroundStyle(colors.text)
             .font(theme.typography.head14)
         let shown = groups.filter { !$0.1.isEmpty }
