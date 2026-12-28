@@ -39,9 +39,12 @@ final class PhoneLayoutTests: XCTestCase {
         Thread.sleep(forTimeInterval: 5)
         picture("5-recipe-saved")
         XCTAssertTrue(app.buttons["My recipe"].exists, "The recipe has its button")
+        // The row of recipes runs on past the edge.
+        app.buttons["Standard"].firstMatch.swipeLeft()
         press(app.buttons["Strong"].firstMatch)
         Thread.sleep(forTimeInterval: 4)
         picture("6-strong")
+        app.buttons["Strong"].firstMatch.swipeRight()
         press(app.buttons["My recipe"].firstMatch)
         Thread.sleep(forTimeInterval: 4)
         picture("7-recipe-again")
