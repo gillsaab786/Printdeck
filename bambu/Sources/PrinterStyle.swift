@@ -52,6 +52,10 @@ enum PrintLANAccent: String, CaseIterable, Identifiable {
         }
     }
 
+    var rgb: (red: UInt8, green: UInt8, blue: UInt8) {
+        (UInt8((value >> 16) & 255), UInt8((value >> 8) & 255), UInt8(value & 255))
+    }
+
     var hex: String { String(format: "#%06X", value) }
     var name: String { self == .darkRed ? "Dark Red" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 

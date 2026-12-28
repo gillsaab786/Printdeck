@@ -686,6 +686,12 @@ struct PrinterView: View {
         accessCode = PrinterCodeStore.read(serial: serial)
     }
 
+    private func reconnectIfEnabled() {
+        guard autoConnect, connection.phase == .disconnected,
+              !host.isEmpty, !serial.isEmpty, !accessCode.isEmpty else { return }
+        connect()
+    }
+
     private func connect() {
         savedConnectionSerial = nil
         connection.connect(host: host.trimmingCharacters(in: .whitespacesAndNewlines),
