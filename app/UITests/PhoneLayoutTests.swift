@@ -68,14 +68,17 @@ final class PhoneLayoutTests: XCTestCase {
     private func chooseA1(_ app: XCUIApplication, _ picture: (String) -> Void) {
         guard app.navigationBars["Printer Selection"].waitForExistence(timeout: 30) else { return }
         UITestRun.setupChecked = true
-        let search = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.searchFields.firstMatch
-        if search.waitForExistence(timeout: 10) {
+        // The profiles are read first, which draws the page anew.
+        let card = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'A1' AND NOT (label CONTAINS 'mini')")).firstMatch
+        let search = app.textFields.firstMatch
+        for _ in 0..<3 where !card.exists {
+            Thread.sleep(forTimeInterval: 5)
             search.tap()
-            search.typeText("Bambu Lab A1\n")
+            search.typeText("Lab A1")
+            _ = card.waitForExistence(timeout: 8)
         }
         picture("0-setup")
-        let card = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "(label BEGINSWITH 'A1' OR label BEGINSWITH 'Bambu Lab A1') AND NOT (label CONTAINS 'mini')")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 20), "The A1 is offered")
         card.tap()
         app.buttons["Next"].tap()
