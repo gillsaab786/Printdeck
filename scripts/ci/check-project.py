@@ -6,6 +6,8 @@ project = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", 
 project["name"] = "Check"
 project["packages"] = {k: v for k, v in project["packages"].items() if k in ("CocoaMQTT", "ZIPFoundation")}
 targets = project["targets"]
+# The Home Screen widget too, for a picture of it.
+targets["BambuPrint"]["sources"].append({"path": "widget/PrintHomeWidget.swift"})
 app = {
     "type": "application", "platform": "iOS",
     "sources": [{"path": "scripts/ci/check-app.swift"}, {"path": "widget/PrintControlIntent.swift"}],

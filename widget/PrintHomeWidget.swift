@@ -72,7 +72,7 @@ private extension PrintSnapshot {
 
 private func length(_ minutes: Int) -> String { minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m" }
 
-private struct HomeView: View {
+struct HomeView: View {
     let entry: PrintEntry
     @Environment(\.widgetFamily) private var family
 

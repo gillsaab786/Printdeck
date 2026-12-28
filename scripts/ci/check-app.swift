@@ -5,6 +5,7 @@
 import BambuPrint
 #endif
 import SwiftUI
+import WidgetKit
 
 @main struct CheckApp: App {
     init() {
@@ -22,7 +23,9 @@ struct Page: View {
 
     var body: some View {
         #if DEBUG
-        if tab == 9 { PrinterDemoView() } else { tabs }
+        if tab == 9 { PrinterDemoView() } else if tab == 6 {
+            PrintPlanner(library: BambuHub.shared.library, connection: BambuHub.shared.connection, prints: BambuHub.shared.library.remaining) { _ in }
+        } else if tab == 7 { WidgetLooks() } else { tabs }
         #else
         tabs
         #endif
@@ -49,6 +52,32 @@ struct Page: View {
 }
 
 #if DEBUG
+/// The widget in its sizes, during a print and between two.
+struct WidgetLooks: View {
+    private func snapshot(active: Bool) -> PrintSnapshot {
+        PrintSnapshot(printer: "Bambu Lab A1", status: active ? "Printing" : "Finished", active: active, paused: false, name: "Exhaust shroud",
+                      progress: 62, startedAt: active ? Date().addingTimeInterval(-7000) : nil,
+                      finishAt: active ? Date().addingTimeInterval(4300) : nil, minutesLeft: 72, next: "AirPods case", nextMinutes: 90,
+                      waiting: 3, waitingMinutes: 560, clearPlate: !active, accent: "#00D4F5", updatedAt: Date())
+    }
+
+    private func look(_ family: WidgetFamily, _ active: Bool, _ width: CGFloat, _ height: CGFloat) -> some View {
+        HomeView(entry: PrintEntry(date: Date(), print: snapshot(active: active)))
+            .environment(\.widgetFamily, family)
+            .padding(16).frame(width: width, height: height)
+            .background(Color(red: 0.07, green: 0.07, blue: 0.08), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    var body: some View {
+        VStack(spacing: 20) {
+            HStack(spacing: 20) { look(.systemSmall, true, 170, 170); look(.systemSmall, false, 170, 170) }
+            look(.systemMedium, true, 364, 170)
+            look(.systemMedium, false, 364, 170)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.gray)
+    }
+}
+
 /// Backs up, wipes and restores, as one does around a new install.
 @MainActor enum SelfTest {
     static func run() async {

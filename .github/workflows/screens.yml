@@ -50,6 +50,8 @@ jobs:
             -only-testing:OrcinusUITests/PhoneLayoutTests OTHER_LDFLAGS= GCC_PREPROCESSOR_DEFINITIONS= > ui.log 2>&1 || status=$?
           grep -E 'error:|passed|failed' ui.log | sort -u | head -40
           mkdir -p shots; xcrun xcresulttool export attachments --path ui.xcresult --output-path shots || true
+          python3 -c "import json,os;[os.rename('shots/'+a['exportedFileName'],'shots/'+a['suggestedHumanReadableName'].split('_')[0]+'.png') for t in json.load(open('shots/manifest.json')) for a in t['attachments']]" || true
+          bash scripts/ci/show-shots.sh shots
           exit $status
       - uses: actions/upload-artifact@v4
         if: always()
