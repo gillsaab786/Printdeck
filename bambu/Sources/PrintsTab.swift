@@ -36,7 +36,10 @@ public struct PrintsTab: View {
                     Section { RunCard(library: library, run: run, status: connection.status, onOpenDevice: onOpenDevice) }
                         .listRowBackground(PrintLANTheme.surface)
                 }
-                if !library.prints.isEmpty || !library.folders.isEmpty { folderSection }
+                if !library.prints.isEmpty || !library.folders.isEmpty {
+                    folderChips
+                    folderSection
+                }
                 remainingSection
                 if !printed.isEmpty { printedSection }
             }
@@ -136,7 +139,7 @@ public struct PrintsTab: View {
         naming = next
     }
 
-    private var folderSection: some View {
+    private var folderChips: some View {
         Section {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -155,6 +158,17 @@ public struct PrintsTab: View {
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
+        }
+        .listSectionSpacing(12)
+    }
+
+    @ViewBuilder
+    private var folderSection: some View {
+        if folder != nil || !remaining.isEmpty { folderCard }
+    }
+
+    private var folderCard: some View {
+        Section {
             if let folder, let item = library.folders.first(where: { $0.id == folder }) {
                 let progress = library.progress(of: folder)
                 HStack(spacing: 12) {
@@ -382,6 +396,9 @@ private struct PrintRow<Menu: View>: View {
                     if let mark { StateChip(text: mark.text, color: mark.color) }
                     Text(facts).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
+                if let folder {
+                    Label(folder, systemImage: "folder").labelStyle(.titleAndIcon).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
             SwiftUI.Menu { menu } label: {
@@ -395,7 +412,7 @@ private struct PrintRow<Menu: View>: View {
     }
 
     private var facts: String {
-        [folder, print.minutes.map(PrintTime.text),
+        [print.minutes.map(PrintTime.text),
          print.grams.map { "\(Int($0.rounded())) g" },
          print.materials.isEmpty ? nil : Array(Set(print.materials)).sorted().joined(separator: ", ")]
             .compactMap { $0 }.joined(separator: " · ")
@@ -411,7 +428,7 @@ private struct PrintRow<Menu: View>: View {
         }
         let when = print.finished?.formatted(.dateTime.day().month().hour().minute()) ?? ""
         switch print.outcome {
-        case .waiting: return print.timesPrinted > print.copiesDone ? ("Printed \(print.timesPrinted - print.copiesDone)× before", .secondary) : nil
+        case .waiting: return print.copies == 1 && print.timesPrinted > print.copiesDone ? ("Printed \(print.timesPrinted - print.copiesDone)× before", .secondary) : nil
         case .printed: return (print.timesPrinted > 1 ? "\(print.timesPrinted)× · \(when)" : when, .green)
         case .failed: return ("Failed", .red)
         case .stopped: return ("Stopped", .orange)
@@ -535,7 +552,12 @@ private struct RunCard: View {
     }
 
     private var rest: String? {
-        let queued = library.queued
+        var queued = library.queued
+        // The next one is named above it.
+        if run.stage == .clearPlate, let next = library.next {
+            queued.count -= 1
+            queued.minutes -= next.minutes ?? 0
+        }
         guard queued.count > 0 else { return nil }
         return "\(queued.count) more in the queue" + (queued.minutes > 0 ? " · \(PrintTime.text(queued.minutes))" : "")
     }

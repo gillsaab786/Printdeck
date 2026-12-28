@@ -143,6 +143,9 @@ struct WidgetLooks: View {
     /// The queue against reports of a printer that is not there.
     private static func queue(_ check: (Bool, String) -> Void) async {
         typealias Report = PrintLibrary.Report
+        // From nothing, however often the check is started.
+        let saved = URL.applicationSupportDirectory.appending(path: "PrintDeck/Prints")
+        for file in (try? FileManager.default.contentsOfDirectory(at: saved, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: file) }
         let library = PrintLibrary(hub: .shared)
         for name in ["AirPods case", "Exhaust shroud", "Window vent plate"] {
             let file = Bundle.main.resourceURL!.appending(path: "prints/\(name).gcode.3mf")
