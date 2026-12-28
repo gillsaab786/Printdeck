@@ -1921,7 +1921,7 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
         case .stopPrint, .help:
             return
         }
-        guard publish(["print": request], qos: .qos1) else {
+        guard publish(["print": request]) else {
             noticeResponseFailure = message.map { (issue, $0) }
             return
         }
@@ -1971,7 +1971,7 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
         let sequenceID = String(sequence)
         let request = Request(command: PrinterCommand.stop.rawValue, sequenceID: sequenceID,
                               version: nil, pushTarget: nil, param: "")
-        guard publish(["print": request], qos: .qos1) else {
+        guard publish(["print": request]) else {
             finishStop(.unconfirmed)
             return
         }
@@ -2002,7 +2002,7 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
         guard recentStatus()?.lights.contains(where: { $0.node == light.node }) == true else { return }
         sequence &+= 1
         publish(["system": LightRequest(sequenceID: String(sequence),
-                                        node: light.node, mode: enabled ? "on" : "off")], qos: .qos1)
+                                        node: light.node, mode: enabled ? "on" : "off")])
     }
 
     func setTemperature(_ heater: PrinterHeater, degrees: Int, model: String) {
@@ -2054,7 +2054,7 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
         let sequenceID = String(sequence)
         let request = Request(command: "gcode_line", sequenceID: sequenceID, version: nil,
                               pushTarget: nil, param: PrinterHeater.bed.command(for: degrees) + "\n")
-        guard publish(["print": request], qos: .qos1) else {
+        guard publish(["print": request]) else {
             finishBedTemperature(L("De opdracht voor de bedtemperatuur kon niet worden verstuurd."))
             return
         }
@@ -2225,7 +2225,7 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
         let request = FilamentRequest(sequence_id: String(sequence), ams_id: unit, target: target,
                                       slot_id: position, curr_temp: sourceTemperature,
                                       tar_temp: targetTemperature, extruder_id: tool)
-        guard publish(["print": request], qos: .qos1) else {
+        guard publish(["print": request]) else {
             filamentMessage = L("De filamentopdracht kon niet worden verstuurd.")
             return
         }
@@ -2550,7 +2550,7 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
         sequence &+= 1
         let sequenceID = String(sequence)
         let request = SkipPartsRequest(sequence_id: sequenceID, obj_list: ids.union(status.skippedIDs).sorted())
-        guard publish(["print": request], qos: .qos1) else {
+        guard publish(["print": request]) else {
             skipMessage = message
             return false
         }
@@ -2582,7 +2582,7 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
         command["sequence_id"] = sequenceID
         guard let data = try? JSONSerialization.data(withJSONObject: [section: command]),
               let body = String(data: data, encoding: .utf8) else { return nil }
-        let sent = client.publish(requestTopic, withString: body, qos: .qos1, retained: false) >= 0
+        let sent = client.publish(requestTopic, withString: body, qos: .qos0, retained: false) >= 0
         message = sent ? L("Instelling verstuurd. Wacht op bevestiging van de printer.") : L("Instelling kon niet worden verstuurd.")
         return sent ? sequenceID : nil
     }
@@ -2725,7 +2725,7 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
                                         file: path.path,
                                         name: basename, md5: job.checksum, useAMS: useAMS,
                                         mapping: mapping, usesIntegerFlags: usesIntegerFlags, options: options)
-        if publish(["print": request], qos: .qos1) {
+        if publish(["print": request]) {
             startedJob = (job, basename)
             startingJobID = job.id
             startSequenceID = request.sequenceID
@@ -2890,16 +2890,20 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
             pushTarget: requestingStatus ? 1 : nil,
             param: requestingStatus || section == "info" ? nil : param
         )]
-        publish(request, qos: requestingStatus ? .qos0 : .qos1,
+        publish(request,
                 duringConnection: requestingStatus || section == "info")
     }
 
+    /// Sends a command once. Never with QoS 1: CocoaMQTT repeats an unacknowledged QoS 1 message
+    /// every five seconds for as long as the app runs, and the printer does not acknowledge them.
+    /// A repeated start printed the same plate again after it had finished. Whether a command
+    /// arrived shows in the printer's report, which the callers wait for.
     @discardableResult
-    private func publish<T: Encodable>(_ request: T, qos: CocoaMQTTQoS, duringConnection: Bool = false) -> Bool {
+    private func publish<T: Encodable>(_ request: T, duringConnection: Bool = false) -> Bool {
         guard phase == .connected || duringConnection,
               let client, let data = try? JSONEncoder().encode(request),
               let body = String(data: data, encoding: .utf8) else { return false }
-        let sent = client.publish(requestTopic, withString: body, qos: qos, retained: false) >= 0
+        let sent = client.publish(requestTopic, withString: body, qos: .qos0, retained: false) >= 0
         if !duringConnection { message = sent ? nil : L("De opdracht kon niet worden verstuurd.") }
         return sent
     }

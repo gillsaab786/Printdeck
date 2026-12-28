@@ -18,6 +18,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
+      - name: A command reaches the printer once
+        run: |
+          if grep -n '\.qos1\|\.qos2' bambu/Sources/*.swift; then exit 1; fi
+          swift build --package-path tests/resend 2>&1 | tail -3
+          python3 tests/resend/printer.py tests/resend/.build/debug/Resend
       - run: brew list xcodegen >/dev/null 2>&1 || brew install --quiet xcodegen ninja
       - uses: actions/cache@v4
         id: transfer

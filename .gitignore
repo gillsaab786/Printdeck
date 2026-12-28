@@ -20,3 +20,4 @@ xcuserdata/
 
 # curl and Mbed TLS (scripts/ci/build-transfer.sh).
 /bambu/Vendor/
+/tests/resend/.build/
