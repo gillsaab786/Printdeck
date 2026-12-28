@@ -22,6 +22,8 @@ enum WorkspaceTab: Hashable, CaseIterable {
     case device
     /// MainFrame's Project tab (ProjectPanel), after the device.
     case project
+    /// PrintDeck's own settings: printers, background, notifications and the backup.
+    case settings
 }
 
 /// OrcaSlicer's tab bar over the feature destinations, and its sidebar, which
@@ -112,8 +114,12 @@ struct Workspace: View {
         OrcaSidebarLayout(
             layout: layout,
             sidebarVisible: Binding(get: { sidebarVisible }, set: { showSidebar($0) }),
-            toggleDescription: sidebarVisible ? SidebarStrings.collapseSidebar : SidebarStrings.expandSidebar
+            toggleDescription: sidebarVisible ? SidebarStrings.collapseSidebar : SidebarStrings.expandSidebar,
+            showsToggle: shownTab != .settings && !(shownTab == .device && plate.bambuPrinter)
         ) {
+            if layout == .compact {
+                PhoneTabBar(items: phoneTabs, selected: phoneTab) { selectTab($0) }
+            } else {
             OrcaTabBar(
                 tabs: tabs,
                 selectedIndex: tabIndex,
@@ -129,6 +135,7 @@ struct Workspace: View {
                     },
                     onModeChange: { shell.chooseSliceMode($0) }
                 )
+            }
             }
         } sidebar: {
             sidebar
@@ -283,6 +290,7 @@ struct Workspace: View {
             case .preview: "Preview"
             case .device: "Device"
             case .project: "Project"
+            case .settings: "Settings"
             }
             container.telemetry.screen(name)
         }
@@ -295,6 +303,24 @@ struct Workspace: View {
         }
     }
 
+    /// The Project page is opened from Settings on a phone, whose width names five tabs.
+    private var phoneTabs: [PhoneTabBar.Item] {
+        let shown: [(WorkspaceTab, String, String)] = [
+            (.home, catalog.translate("Home"), "house"),
+            (.prepare, PrepareStrings.prepareTitle, "cube"),
+            (.preview, PreviewStrings.previewTitle, "square.3.layers.3d"),
+            (.device, catalog.translate("Device"), "printer"),
+            (.settings, "Settings", "gearshape"),
+        ]
+        return shown.map { tab, title, icon in
+            PhoneTabBar.Item(id: WorkspaceTab.allCases.firstIndex(of: tab) ?? 0, title: title, icon: icon)
+        }
+    }
+
+    private var phoneTab: Int {
+        WorkspaceTab.allCases.firstIndex(of: shownTab == .project ? .settings : shownTab) ?? 0
+    }
+
     private var tabs: [OrcaTab] {
         [
             // MainFrame's Home tab has its icon alone.
@@ -305,6 +331,7 @@ struct Workspace: View {
             OrcaTab(catalog.translate("Device"), icon: .tabMonitorActive),
             // MainFrame's Project tab (ProjectPanel), after the device.
             OrcaTab(catalog.translate("Project"), icon: .tabAuxiliaryActive),
+            OrcaTab("Settings", icon: .cog),
         ]
     }
 
@@ -431,6 +458,17 @@ struct Workspace: View {
             } else {
                 TabPlaceholder(tab: tab)
             }
+        case .settings:
+            if shownTab == .settings {
+                PrintDeckSettings(
+                    onOpenSlicerPreferences: onOpenPreferences,
+                    onOpenPrinterSetup: { onOpenWizard(.guide) },
+                    onOpenProject: { showTab(.project) },
+                    onOpenAbout: onOpenAbout
+                )
+            } else {
+                TabPlaceholder(tab: tab)
+            }
         case .device:
             // Drawn only while it shows: the printer's page loads anew at each
             // visit, and its streams stop behind the other tabs, as on Android.
@@ -530,6 +568,8 @@ extension WorkspaceTab {
         case .preview: tabPreview
         case .device: tabMonitor
         case .project: tabProject
+        // Not a page of the notebook: the Speed Dial does not list it.
+        case .settings: "printdeck_settings"
         }
     }
 }

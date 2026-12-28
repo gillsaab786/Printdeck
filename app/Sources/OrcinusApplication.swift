@@ -138,6 +138,7 @@ final class OrcinusApplication: UIApplication {
 /// The application's delegate: the start of the process, and the scene each window is given.
 final class OrcinusAppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        BambuHub.applyPendingRestore()
         NotificationCenter.default.addObserver(self, selector: #selector(sceneWillConnect(_:)), name: UIScene.willConnectNotification, object: nil)
         return true
     }

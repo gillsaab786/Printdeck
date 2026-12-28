@@ -18,15 +18,11 @@ struct PrinterView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .body) private var settingRowHeight: CGFloat = 44
     @Environment(\.printLANAccent) private var accent
-    @AppStorage("printLANAccent") private var selectedAccent: PrintLANAccent = .cyanogen
     @AppStorage("printerHost") private var host = ""
     @AppStorage("printerSerial") private var serial = ""
     @AppStorage("printerModel") private var model = ""
     @AppStorage("printerAutoConnect") private var autoConnect = true
     @AppStorage("printerAutoPlayCamera") private var autoPlayCamera = false
-    @AppStorage("printLANLiveActivity") private var liveActivity = true
-    @AppStorage("printLANPrintAlerts") private var printAlerts = true
-    @State private var alertsDenied = false
     @State private var diagnosticLogToClear: String?
     @State private var autoPlayDismissed = false
     @State private var dashboardWidth: CGFloat = 0
@@ -50,8 +46,6 @@ struct PrinterView: View {
     @State private var snapshotTime: Date?
     @State private var snapshotAttempt = 0
     @State private var showSettings = false
-    @State private var openingDemo = false
-    @State private var showDemo = false
     @State private var skippedParts: Set<Int> = []
     @State private var skipJobID: UUID?
     @State private var showSkipParts = false
@@ -131,15 +125,6 @@ struct PrinterView: View {
     }
 
     private var displayModel: String { demoModel ?? model }
-
-    private struct SavedPrinter: Codable, Identifiable {
-        let host: String
-        let serial: String
-        let model: String
-
-        var id: String { serial.uppercased() }
-        var name: String { model.isEmpty ? host : model }
-    }
 
     private var savedPrinters: [SavedPrinter] {
         (try? JSONDecoder().decode([SavedPrinter].self, from: savedPrintersData)) ?? []
@@ -237,45 +222,9 @@ struct PrinterView: View {
                     ToolbarItem(placement: .primaryAction) { optionsButton }
                 }
             }
-            .sheet(isPresented: $showSettings, onDismiss: {
-                if openingDemo {
-                    openingDemo = false
-                    showDemo = true
-                }
-            }) {
+            .sheet(isPresented: $showSettings) {
                 NavigationStack {
                     Form {
-                        if !connection.isDemo {
-                            Section(L("App")) {
-                                NavigationLink {
-                                    accentChoices
-                                } label: {
-                                    LabeledContent(L("Accentkleur")) {
-                                        accentSwatch(selectedAccent)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Button(L("Printerdemo"), systemImage: "testtube.2") {
-                                    openingDemo = true
-                                    showSettings = false
-                                }
-                            }
-                            notificationSettings
-                            Section(L("Over Madake Slicer")) {
-                                NavigationLink(L("Privacybeleid")) {
-                                    MadakeLegalText(title: L("Privacybeleid"), filename: "Privacy.txt")
-                                }
-                                if let url = legalURL("MadakePrivacyURL") {
-                                    Link(L("Privacybeleid online"), destination: url)
-                                }
-                                NavigationLink(L("Opensourcelicenties")) {
-                                    licenseList
-                                }
-                                if let url = legalURL("OrcinusSourceURL") {
-                                    Link(L("Broncode van deze versie"), destination: url)
-                                }
-                            }
-                        }
                         if !connection.isDemo {
                             Section(L("Verbinding")) {
                                 PrinterLANHelpLink(model: displayModel)
@@ -337,7 +286,6 @@ struct PrinterView: View {
                     }
                 }
             }
-            .fullScreenCover(isPresented: $showDemo) { PrinterDemoView() }
             .sheet(item: $selectedHeater) { selection in
                 NavigationStack {
                     Group {
@@ -738,37 +686,6 @@ struct PrinterView: View {
         accessCode = PrinterCodeStore.read(serial: serial)
     }
 
-    private func legalURL(_ key: String) -> URL? {
-        guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
-              let url = URL(string: value), url.scheme == "https", url.host != nil else { return nil }
-        return url
-    }
-
-    private var licenseList: some View {
-        List {
-            NavigationLink(L("Licentievermeldingen")) {
-                MadakeLegalText(title: L("Licentievermeldingen"), filename: "Notices.txt")
-            }
-            NavigationLink("GNU AGPL v3") {
-                MadakeLegalText(title: "GNU AGPL v3", filename: "AGPL-3.0.txt")
-            }
-            let notices = Bundle.main.urls(forResourcesWithExtension: "txt", subdirectory: "Bambu/Legal/Notices") ?? []
-            ForEach(notices.sorted { $0.lastPathComponent < $1.lastPathComponent }, id: \.self) { url in
-                let name = url.deletingPathExtension().lastPathComponent
-                NavigationLink(name) {
-                    MadakeLegalText(title: name, filename: url.lastPathComponent, folder: "Bambu/Legal/Notices")
-                }
-            }
-        }
-        .navigationTitle(L("Opensourcelicenties"))
-    }
-
-    private func reconnectIfEnabled() {
-        guard autoConnect, connection.phase == .disconnected,
-              !host.isEmpty, !serial.isEmpty, !accessCode.isEmpty else { return }
-        connect()
-    }
-
     private func connect() {
         savedConnectionSerial = nil
         connection.connect(host: host.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -835,7 +752,7 @@ struct PrinterView: View {
         .disabled(connection.uploadingJobID != nil)
     }
 
-    private static let printerModels: [String] = {
+    static let printerModels: [String] = {
         struct Catalog: Decodable {
             struct Model: Decodable { let name: String }
             let machine_model_list: [Model]
@@ -915,37 +832,6 @@ struct PrinterView: View {
 
     private var cameraAccount: String {
         connection.endpoint?.serial ?? serial.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var notificationSettings: some View {
-        Section {
-            if PrintUpdates.supportsLiveActivities {
-                Toggle("Live Activities", isOn: $liveActivity)
-                PrintActivityOptions(updates: BambuHub.shared.updates)
-            } else {
-                LabeledContent("Live Activities", value: L("Niet beschikbaar in deze versie"))
-            }
-            Toggle(L("Printmeldingen"), isOn: Binding(get: { printAlerts }, set: { enabled in
-                if enabled {
-                    Task {
-                        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true
-                        printAlerts = granted
-                        alertsDenied = !granted
-                    }
-                } else {
-                    printAlerts = false
-                    alertsDenied = false
-                }
-            }))
-            PrintKeepAliveOptions(keepAlive: BambuHub.shared.keepAlive)
-            if alertsDenied, let settingsURL = URL(string: UIApplication.openSettingsURLString) {
-                Link(L("Open iOS-instellingen voor meldingen"), destination: settingsURL)
-            }
-        } header: {
-            Text(L("Meldingen"))
-        } footer: {
-            Text("The time left always keeps counting. Staying open also brings progress, pauses and a changed finish time while you use other apps. Swiping the app away stops that.")
-        }
     }
 
     private var cameraSettings: some View {
@@ -1284,35 +1170,6 @@ struct PrinterView: View {
             .buttonStyle(PrintLANPrimaryButton())
             .disabled(restriction != nil || !connection.canStartWithAssignments(job, assignments: assignments))
         }
-    }
-
-    private func accentSwatch(_ choice: PrintLANAccent) -> some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(choice.fill)
-                .frame(width: 14, height: 14)
-                .accessibilityHidden(true)
-            Text(choice.name)
-        }
-    }
-
-    private var accentChoices: some View {
-        List(PrintLANAccent.allCases) { choice in
-            Button { selectedAccent = choice } label: {
-                HStack {
-                    accentSwatch(choice)
-                    Spacer()
-                    if selectedAccent == choice {
-                        Image(systemName: "checkmark").foregroundStyle(choice.fill)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selectedAccent == choice ? .isSelected : [])
-        }
-        .navigationTitle(L("Accentkleur"))
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var optionsButton: some View {
@@ -2351,7 +2208,7 @@ struct PrinterView: View {
 }
 
 
-private struct MadakeLegalText: View {
+struct MadakeLegalText: View {
     let title: String
     let filename: String
     var folder = "Bambu/Legal"
@@ -2408,6 +2265,10 @@ enum PrinterCodeStore {
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func delete(serial: String) {
+        for service in [Service.accessCode, .camera] { SecItemDelete(query(serial: serial, service: service) as CFDictionary) }
     }
 }
 

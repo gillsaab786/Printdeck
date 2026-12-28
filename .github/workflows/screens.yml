@@ -1,0 +1,58 @@
+name: Phone screenshots
+
+# The real app in a simulator. The simulator's slicing engine is slow the first time, then cached.
+on:
+  push:
+    branches: [screens]
+  workflow_dispatch:
+
+concurrency:
+  group: screens
+  cancel-in-progress: false
+
+jobs:
+  screens:
+    runs-on: macos-26
+    timeout-minutes: 350
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - run: |
+          for tool in cmake ninja autoconf automake libtool texinfo xcodegen; do
+            brew list "$tool" >/dev/null 2>&1 || brew install --quiet "$tool"
+          done
+      - id: engine
+        uses: actions/cache/restore@v4
+        with:
+          path: slicing/Frameworks
+          key: sim-engine-${{ hashFiles('engine/**', 'upstream/*.lock.json', 'upstream/android/**', 'scripts/engine.sh') }}
+      - if: steps.engine.outputs.cache-hit != 'true'
+        run: |
+          scripts/engine.sh --stage deps --platform simulator
+          scripts/engine.sh --stage engine --platform simulator --target OrcaEngine
+          mkdir -p slicing/Frameworks
+          xcodebuild -create-xcframework -framework engine/build/engine-ios-simulator/OrcaEngine.framework \
+            -output slicing/Frameworks/OrcaEngine.xcframework
+      - if: steps.engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: slicing/Frameworks
+          key: ${{ steps.engine.outputs.cache-primary-key }}
+      - run: |
+          xcodegen generate
+          udid="$(xcrun simctl list devices available | grep -E 'iPhone 1[67] Pro Max' | tail -1 | grep -oE '[0-9A-F-]{36}')"
+          status=0
+          xcodebuild test -project PrintDeck.xcodeproj -scheme Orcinus -destination "id=$udid" -derivedDataPath build/ui \
+            -skipPackagePluginValidation -skipMacroValidation -resultBundlePath ui.xcresult ARCHS=arm64 \
+            -only-testing:OrcinusUITests/PhoneLayoutTests OTHER_LDFLAGS='$(inherited)' > ui.log 2>&1 || status=$?
+          grep -E 'error:|passed|failed' ui.log | sort -u | head -40
+          mkdir -p shots; xcrun xcresulttool export attachments --path ui.xcresult --output-path shots || true
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone
+          path: shots

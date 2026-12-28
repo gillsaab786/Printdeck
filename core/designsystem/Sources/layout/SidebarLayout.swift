@@ -37,6 +37,8 @@ public struct OrcaSidebarLayout<TopBar: View, Sidebar: View, Content: View>: Vie
     private let layout: OrcaWindowLayout
     @Binding private var sidebarVisible: Bool
     private let toggleDescription: String
+    /// PrintDeck: a page without the sidebar's button, which would cover its own title.
+    private let showsToggle: Bool
     private let topBar: TopBar
     private let sidebar: Sidebar
     private let content: Content
@@ -50,6 +52,7 @@ public struct OrcaSidebarLayout<TopBar: View, Sidebar: View, Content: View>: Vie
         layout: OrcaWindowLayout,
         sidebarVisible: Binding<Bool>,
         toggleDescription: String,
+        showsToggle: Bool = true,
         @ViewBuilder topBar: () -> TopBar,
         @ViewBuilder sidebar: () -> Sidebar,
         @ViewBuilder content: () -> Content
@@ -57,6 +60,7 @@ public struct OrcaSidebarLayout<TopBar: View, Sidebar: View, Content: View>: Vie
         self.layout = layout
         self._sidebarVisible = sidebarVisible
         self.toggleDescription = toggleDescription
+        self.showsToggle = showsToggle
         self.topBar = topBar()
         self.sidebar = sidebar()
         self.content = content()
@@ -76,7 +80,7 @@ public struct OrcaSidebarLayout<TopBar: View, Sidebar: View, Content: View>: Vie
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityHidden(drawer && sidebarVisible)
                 .layoutValue(key: SidebarPartKey.self, value: .content)
-            if layout != .medium {
+            if layout != .medium, showsToggle {
                 toggle
                     .accessibilityHidden(drawer && sidebarVisible)
                     .layoutValue(key: SidebarPartKey.self, value: .contentToggle)
@@ -93,7 +97,7 @@ public struct OrcaSidebarLayout<TopBar: View, Sidebar: View, Content: View>: Vie
                 panel(drawer: drawer)
                     .layoutValue(key: SidebarPartKey.self, value: .sidebar)
             }
-            if layout == .medium {
+            if layout == .medium, showsToggle {
                 // Over the scrim, at the edge of the panel, which it follows as it opens and closes.
                 toggle
                     .layoutValue(key: SidebarPartKey.self, value: .panelToggle)
@@ -200,8 +204,11 @@ private struct SidebarArrangement: Layout {
             let shown = sidebarShown ? min(max(drawerWidth + min(drawerDrag, 0), 0), drawerWidth) : 0
             place(.panelToggle, at: CGPoint(x: below.minX + shown, y: below.minY))
         case .compact:
-            place(.content, in: below)
-            place(.contentToggle, at: below.origin)
+            // PrintDeck: a phone has its tabs at the bottom, in reach of the thumb.
+            let above = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height - topBar.height)
+            place(.topBar, in: CGRect(x: bounds.minX, y: above.maxY, width: bounds.width, height: topBar.height))
+            place(.content, in: above)
+            place(.contentToggle, at: above.origin)
             place(.scrim, in: bounds)
             place(.sidebar, in: CGRect(x: bounds.minX, y: bounds.minY, width: drawerWidth, height: bounds.height))
         }

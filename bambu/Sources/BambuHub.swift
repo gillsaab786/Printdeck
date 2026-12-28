@@ -41,6 +41,7 @@ public final class BambuHub: ObservableObject {
     /// Called as the app starts.
     public func start() {
         guard watching.isEmpty else { return }
+        PrinterBackup.restoreAfterInstall()
         connection.$status
             .sink { [weak self] status in self?.follow(status) }
             .store(in: &watching)
@@ -48,7 +49,10 @@ public final class BambuHub: ObservableObject {
             .sink { [weak self] _ in self?.becameActive() }
             .store(in: &watching)
         NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
-            .sink { [weak self] _ in self?.keepAlive.lifecycle(background: true) }
+            .sink { [weak self] _ in
+                self?.keepAlive.lifecycle(background: true)
+                PrinterBackup.keepOnPhone()
+            }
             .store(in: &watching)
         NotificationCenter.default.publisher(for: Notification.Name("PrintDeckControl"))
             .receive(on: DispatchQueue.main)
@@ -59,6 +63,59 @@ public final class BambuHub: ObservableObject {
             .store(in: &watching)
         keepAlive.lifecycle(background: UIApplication.shared.applicationState == .background)
         reconnect()
+    }
+
+    /// Puts the slicer's files of a restored backup in place; before anything else at the launch.
+    public nonisolated static func applyPendingRestore() { PrinterBackup.applyPending() }
+
+    // MARK: Printers, for the Settings tab
+
+    func use(_ printer: SavedPrinter) {
+        guard connection.uploadingJobID == nil else { return }
+        if connection.phase == .connected, connection.endpoint?.serial.uppercased() == printer.id {
+            connection.refresh()
+            return
+        }
+        connection.disconnect()
+        defaults.set(printer.host, forKey: "printerHost")
+        defaults.set(printer.serial, forKey: "printerSerial")
+        defaults.set(printer.model, forKey: "printerModel")
+        connect()
+    }
+
+    func save(_ entry: PrinterEntry) {
+        func clean(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let printer = SavedPrinter(host: clean(entry.host), serial: clean(entry.serial).uppercased(), model: entry.model)
+        var printers = SavedPrinter.all.filter { $0.id != printer.id || $0.id == entry.replaces }
+        if let old = entry.replaces, let index = printers.firstIndex(where: { $0.id == old }) {
+            printers[index] = printer
+            if old != printer.id { PrinterCodeStore.delete(serial: old) }
+        } else {
+            printers.append(printer)
+        }
+        SavedPrinter.all = printers
+        _ = PrinterCodeStore.save(clean(entry.code), serial: printer.serial)
+        connection.disconnect()
+        use(printer)
+        PrinterBackup.keepOnPhone()
+    }
+
+    func remove(_ printer: SavedPrinter) {
+        SavedPrinter.all.removeAll { $0.id == printer.id }
+        PrinterCodeStore.delete(serial: printer.serial)
+        if serial.uppercased() == printer.id {
+            connection.disconnect()
+            for key in ["printerHost", "printerSerial", "printerModel"] { defaults.removeObject(forKey: key) }
+        }
+        PrinterBackup.keepOnPhone()
+    }
+
+    func restore(_ backup: PrinterBackup) {
+        connection.disconnect()
+        backup.apply()
+        PrinterBackup.keepOnPhone()
+        keepAlive.settle()
+        connect()
     }
 
     private func control(resume: Bool) {
@@ -86,7 +143,12 @@ public final class BambuHub: ObservableObject {
     }
 
     private func reconnect() {
-        guard flag("printerAutoConnect"), connection.phase == .disconnected, !host.isEmpty, !serial.isEmpty else { return }
+        guard flag("printerAutoConnect") else { return }
+        connect()
+    }
+
+    private func connect() {
+        guard connection.phase == .disconnected, !host.isEmpty, !serial.isEmpty else { return }
         let code = PrinterCodeStore.read(serial: serial)
         guard !code.isEmpty else { return }
         connection.connect(host: host, serial: serial, accessCode: code)
