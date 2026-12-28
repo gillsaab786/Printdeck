@@ -35,7 +35,8 @@ enum PrintShare {
 
     // MARK: The app group
 
-    private static let entitlements: [String: Any] = {
+    // Read once and never changed.
+    private nonisolated(unsafe) static let entitlements: [String: Any] = {
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
               let data = try? Data(contentsOf: url),
               let start = data.range(of: Data("<?xml".utf8)),
