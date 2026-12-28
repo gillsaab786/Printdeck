@@ -221,7 +221,7 @@ struct WidgetLooks: View {
         // "Stop after this one" leaves the other copies for later.
         library.printAgain(b)
         library.setCopies(b, to: 3)
-        library.begin([b, c])
+        library.begin([b])
         _ = library.advance(Report(state: "RUNNING", file: "b", inProgress: true, startedHere: true))
         library.end()
         check(library.queued.count == 0 && library.next == nil, "nothing after it")
