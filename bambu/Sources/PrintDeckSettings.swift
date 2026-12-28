@@ -11,7 +11,7 @@ public struct PrintDeckSettings: View {
 
     @ObservedObject private var hub = BambuHub.shared
     @ObservedObject private var connection = BambuHub.shared.connection
-    @AppStorage("printLANAccent") private var accent: PrintLANAccent = .cyanogen
+    @AppStorage(PrintLANAccent.key) private var accent: PrintLANAccent = .cyanogen
     @AppStorage("printLANLiveActivity") private var liveActivity = true
     @AppStorage("printLANPrintAlerts") private var alerts = true
     @AppStorage("printLANPrintDefaults") private var printDefaults = PrinterStartOptions()
@@ -46,41 +46,65 @@ public struct PrintDeckSettings: View {
             Form {
                 printerSection
                 Section {
-                    PrintKeepAliveOptions(keepAlive: hub.keepAlive)
-                } header: {
-                    Text("Background")
-                } footer: {
-                    Text("Keeps progress, pauses and the finish time up to date while you use other apps. It runs only during a print. The time left counts down either way.")
+                    PrintKeepAliveSwitch(keepAlive: hub.keepAlive)
                 }
-                notificationSection
-                backupSection
-                Section("Look") {
-                    NavigationLink {
-                        AccentList(accent: $accent)
-                    } label: {
-                        LabeledContent("Accent colour") { AccentName(accent: accent) }
+                .listRowBackground(PrintLANTheme.surface)
+                Section {
+                    page("Alerts & background", "Dynamic Island, notifications, keep running") {
+                        notificationSection
+                        Section {
+                            PrintKeepAliveOptions(keepAlive: hub.keepAlive)
+                        } header: {
+                            Text("Background")
+                        } footer: {
+                            Text("Keeps progress, pauses and the finish time up to date while you use other apps. It runs only during a print. The time left counts down either way.")
+                        }
+                    }
+                    page("Print defaults", "Levelling, calibration, timelapse") {
+                        Section {
+                            PrintStartOptionsFields(options: $printDefaults)
+                        } footer: {
+                            Text("Used for every new print. You can still change them for a single one on the Device tab.")
+                        }
+                    }
+                    page("Appearance", "Colour, glass") {
+                        Section("Colour") {
+                            ForEach(PrintLANAccent.allCases) { choice in
+                                Button { accent = choice } label: { AccentRow(choice: choice, chosen: accent == choice) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                        Section {
+                            PrintGlassSlider()
+                        } footer: {
+                            Text("For the tab bar and the Live Activity.")
+                        }
+                    }
+                    page("Backup & data", "Save or restore printers, settings and presets") { backupSection }
+                    page("Slicer", "Preferences, printers and filaments, project") {
+                        Section {
+                            link("Slicer preferences", onOpenSlicerPreferences)
+                            link("Printers and filaments to slice for", onOpenPrinterSetup)
+                            link("Project details", onOpenProject)
+                        }
+                    }
+                    page("About", "Version, licences, demo") {
+                        Section {
+                            LabeledContent("Version", value: Self.version)
+                            link("About the slicer", onOpenAbout)
+                            NavigationLink("Licences") { PrinterLicences() }
+                            Button("Printer demo") { showDemo = true }
+                        }
                     }
                 }
-                Section {
-                    PrintStartOptionsFields(options: $printDefaults)
-                } header: {
-                    Text("Before each print")
-                } footer: {
-                    Text("Used for every new print. You can still change them for a single one on the Device tab.")
-                }
-                Section("Slicer") {
-                    link("Slicer preferences", "slider.horizontal.3", onOpenSlicerPreferences)
-                    link("Printers and filaments to slice for", "square.stack.3d.up", onOpenPrinterSetup)
-                    link("Project details", "doc.text", onOpenProject)
-                }
-                Section("About") {
-                    LabeledContent("Version", value: Self.version)
-                    Button { showDemo = true } label: { Label("Printer demo", systemImage: "testtube.2") }
-                    link("About the slicer", "info.circle", onOpenAbout)
-                    NavigationLink("Licences") { PrinterLicences() }
-                }
+                .listRowBackground(PrintLANTheme.surface)
             }
+            .printDeckPage()
             .navigationTitle("Settings")
+            .toolbarTitleDisplayMode(.inlineLarge)
+        }
+        .onChange(of: accent, initial: true) { _, chosen in
+            UserDefaults.standard.set(chosen.hex, forKey: PrintLANAccent.hexKey)
         }
         .environment(\.printLANAccent, accent)
         .tint(accent.tint)
@@ -164,6 +188,7 @@ public struct PrintDeckSettings: View {
         } header: {
             Text("Printers")
         }
+        .listRowBackground(PrintLANTheme.surface)
     }
 
     private var state: String {
@@ -235,10 +260,25 @@ public struct PrintDeckSettings: View {
 
     // MARK: Pieces
 
-    private func link(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+    /// A row with what its page holds under its name, as Now Feed+'s settings have.
+    private func page<Content: View>(_ title: String, _ about: String, @ViewBuilder content: @escaping () -> Content) -> some View {
+        NavigationLink {
+            Form { content().listRowBackground(PrintLANTheme.surface) }
+                .printDeckPage()
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(about).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func link(_ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Label(title, systemImage: icon)
+                Text(title).foregroundStyle(.white)
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
@@ -252,35 +292,19 @@ public struct PrintDeckSettings: View {
     }
 }
 
-private struct AccentName: View {
-    let accent: PrintLANAccent
+private struct AccentRow: View {
+    let choice: PrintLANAccent
+    let chosen: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            Circle().fill(accent.fill).frame(width: 14, height: 14).accessibilityHidden(true)
-            Text(accent.name)
+        HStack(spacing: 12) {
+            Circle().fill(choice.fill).frame(width: 22, height: 22).accessibilityHidden(true)
+            Text(choice.name)
+            Spacer()
+            if chosen { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(choice.fill) }
         }
-    }
-}
-
-private struct AccentList: View {
-    @Binding var accent: PrintLANAccent
-
-    var body: some View {
-        List(PrintLANAccent.allCases) { choice in
-            Button { accent = choice } label: {
-                HStack {
-                    AccentName(accent: choice)
-                    Spacer()
-                    if accent == choice { Image(systemName: "checkmark").foregroundStyle(choice.fill) }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(accent == choice ? .isSelected : [])
-        }
-        .navigationTitle("Accent colour")
-        .navigationBarTitleDisplayMode(.inline)
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 

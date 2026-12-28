@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Settings of the Live Activity: how clear its glass is, and why it does not show.
-struct PrintActivityOptions: View {
-    @ObservedObject var updates: PrintUpdates
+/// How clear the glass is, 0 (solid) to 1 (clear).
+struct PrintGlassSlider: View {
     @AppStorage(PrintUpdates.clearKey) private var clear = 0.4
 
     var body: some View {
@@ -16,9 +15,33 @@ struct PrintActivityOptions: View {
                 Text("Clear").font(.caption)
             }
         }
+    }
+}
+
+/// Why the Live Activity does not show.
+struct PrintActivityOptions: View {
+    @ObservedObject var updates: PrintUpdates
+
+    var body: some View {
         if let problem = updates.problem {
             Text(problem).font(.footnote).foregroundStyle(.orange)
         }
+    }
+}
+
+/// The one switch for staying open, with what it is doing now.
+struct PrintKeepAliveSwitch: View {
+    @ObservedObject var keepAlive: PrintKeepAlive
+    @AppStorage(PrintKeepAlive.enabledKey) private var enabled = true
+
+    var body: some View {
+        Toggle(isOn: $enabled) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Run in the background")
+                Text(keepAlive.state).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .onChange(of: enabled) { _, _ in keepAlive.settle() }
     }
 }
 
@@ -30,13 +53,7 @@ struct PrintKeepAliveOptions: View {
     @AppStorage(PrintKeepAlive.saverKey) private var saver = true
 
     var body: some View {
-        Toggle(isOn: $enabled) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Stay open while printing")
-                Text(keepAlive.state).font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-        .onChange(of: enabled) { _, _ in keepAlive.settle() }
+        PrintKeepAliveSwitch(keepAlive: keepAlive)
         if enabled {
             Toggle(isOn: $location) {
                 VStack(alignment: .leading, spacing: 2) {

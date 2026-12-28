@@ -83,7 +83,7 @@ struct PrinterBackup: Codable {
     private static let switches = ["printerAutoConnect", "printerAutoPlayCamera", "printLANLiveActivity", "printLANPrintAlerts",
                                    PrintKeepAlive.enabledKey, PrintKeepAlive.locationKey, PrintKeepAlive.saverKey]
     private static let numbers = [PrintUpdates.clearKey, "printLANPrintDefaults"]
-    private static let texts = ["printerHost", "printerSerial", "printerModel", "printLANAccent"]
+    private static let texts = ["printerHost", "printerSerial", "printerModel", PrintLANAccent.key, PrintLANAccent.hexKey]
 
     static func current(slicer: Bool) -> PrinterBackup {
         let defaults = UserDefaults.standard

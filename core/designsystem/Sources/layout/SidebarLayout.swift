@@ -13,6 +13,8 @@ public let OrcaSidebarToggleSpace: CGFloat = sidebarTogglePadding * 2 + 48
 private let drawerMaximumWidth: CGFloat = 360
 private let drawerCornerRadius: CGFloat = 16
 private let scrimOpacity = 0.32
+/// PhoneTabBar.height
+private let floatingBarSpace: CGFloat = 68
 
 /// The main window with OrcaSlicer's sidebar.
 ///
@@ -75,8 +77,13 @@ public struct OrcaSidebarLayout<TopBar: View, Sidebar: View, Content: View>: Vie
         SidebarArrangement(layout: layout, dockedWidth: sidebarWidth, drawerDrag: drawerDrag) {
             topBar
                 .accessibilityHidden(layout == .compact && sidebarVisible)
+                // PrintDeck: the phone's tabs float over the page, below the drawer.
+                .zIndex(layout == .compact ? 1 : 0)
                 .layoutValue(key: SidebarPartKey.self, value: .topBar)
             content
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    Color.clear.frame(height: layout == .compact ? floatingBarSpace : 0).allowsHitTesting(false)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityHidden(drawer && sidebarVisible)
                 .layoutValue(key: SidebarPartKey.self, value: .content)
@@ -92,10 +99,12 @@ public struct OrcaSidebarLayout<TopBar: View, Sidebar: View, Content: View>: Vie
                     .transition(.opacity)
                     .accessibilityHidden(true)
                     .layoutValue(key: SidebarPartKey.self, value: .scrim)
+                    .zIndex(layout == .compact ? 2 : 0)
             }
             if sidebarVisible {
                 panel(drawer: drawer)
                     .layoutValue(key: SidebarPartKey.self, value: .sidebar)
+                    .zIndex(layout == .compact ? 3 : 0)
             }
             if layout == .medium, showsToggle {
                 // Over the scrim, at the edge of the panel, which it follows as it opens and closes.
@@ -204,11 +213,10 @@ private struct SidebarArrangement: Layout {
             let shown = sidebarShown ? min(max(drawerWidth + min(drawerDrag, 0), 0), drawerWidth) : 0
             place(.panelToggle, at: CGPoint(x: below.minX + shown, y: below.minY))
         case .compact:
-            // PrintDeck: a phone has its tabs at the bottom, in reach of the thumb.
-            let above = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height - topBar.height)
-            place(.topBar, in: CGRect(x: bounds.minX, y: above.maxY, width: bounds.width, height: topBar.height))
-            place(.content, in: above)
-            place(.contentToggle, at: above.origin)
+            // PrintDeck: a phone has its tabs at the bottom, in reach of the thumb, over the page.
+            place(.topBar, in: CGRect(x: bounds.minX, y: bounds.maxY - topBar.height, width: bounds.width, height: topBar.height))
+            place(.content, in: bounds)
+            place(.contentToggle, at: bounds.origin)
             place(.scrim, in: bounds)
             place(.sidebar, in: CGRect(x: bounds.minX, y: bounds.minY, width: drawerWidth, height: bounds.height))
         }

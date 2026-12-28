@@ -270,6 +270,9 @@
 	<!-- A slice and an upload to a printer go on once the app is left, with the
 	     system's progress and its Cancel, as the Android version's slicing and
 	     network services do with their notifications (ContinuedWork.swift, iOS 26). -->
+	<!-- Dark throughout, as Now Feed+. -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<!-- Keeps the printer's reports coming while a print runs (bambu/Sources/PrintKeepAlive.swift). -->

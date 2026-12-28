@@ -158,7 +158,7 @@ struct PrinterView: View {
                                             .disabled(connection.phase == .reconnecting)
                                     }
                                     .padding(12)
-                                    .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+                                    .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 22))
                                     .id(job.id)
                                 }
                                 connectionMessage
@@ -1009,7 +1009,7 @@ struct PrinterView: View {
             await loadSnapshot(endpoint)
         }
         .aspectRatio(16 / 9, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 22))
         .overlay(alignment: .topTrailing) {
             if live {
                 Button(L("Sluit livebeeld"), systemImage: "xmark.circle.fill") {

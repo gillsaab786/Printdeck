@@ -14,7 +14,7 @@ import SwiftUI
         BambuHub.shared.start()
     }
 
-    var body: some Scene { WindowGroup { Page() } }
+    var body: some Scene { WindowGroup { Page().preferredColorScheme(.dark) } }
 }
 
 struct Page: View {
@@ -29,12 +29,13 @@ struct Page: View {
     }
 
     private var tabs: some View {
-        VStack(spacing: 0) {
-            if tab == 4 {
+        ZStack(alignment: .bottom) {
+            Group { if tab == 4 {
                 PrintDeckSettings(onOpenSlicerPreferences: {}, onOpenPrinterSetup: {}, onOpenProject: {}, onOpenAbout: {})
             } else {
                 BambuPrinterTab()
-            }
+            } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: PhoneTabBar.height) }
             PhoneTabBar(items: [
                 .init(id: 0, title: "Home", icon: "house"), .init(id: 1, title: "Prepare", icon: "cube"),
                 .init(id: 2, title: "Preview", icon: "square.3.layers.3d"), .init(id: 3, title: "Device", icon: "printer"),

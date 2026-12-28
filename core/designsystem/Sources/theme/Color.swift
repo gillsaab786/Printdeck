@@ -166,21 +166,21 @@ public let OrcaDarkColors = OrcaColors(
     alert: Color(0xFFE1_4747),
     warning: Color(0xFFF1_754E),
 
-    titleBar: Color(0xFF26_2E30),
-    tabBar: Color(0xFF2D_2D30),
+    titleBar: Color(0xFF00_0000),
+    tabBar: Color(0xFF00_0000),
     onTabBar: Color(0xFFFE_FEFE),
     onTabBarInactive: Color(0xFFFE_FEFE),
 
-    window: Color(0xFF2D_2D31),
-    sidebarBackground: Color(0xFF54_545B),
-    sidebarTitleTop: Color(0xFF36_363C),
-    sidebarTitleBottom: Color(0xFF36_363B),
-    sideTabBar: Color(0xFF24_2428),
-    buttonBackground: Color(0xFF3E_3E45),
-    buttonBackgroundPressed: Color(0xFF4D_4D54),
-    controlDisabledBackground: Color(0xFF33_3337),
-    border: Color(0xFF4A_4A51),
-    separator: Color(0xFF4C_4C55),
+    window: Color(0xFF00_0000),
+    sidebarBackground: Color(0xFF00_0000),
+    sidebarTitleTop: Color(0xFF1C_1C1E),
+    sidebarTitleBottom: Color(0xFF1C_1C1E),
+    sideTabBar: Color(0xFF1C_1C1E),
+    buttonBackground: Color(0xFF2C_2C2E),
+    buttonBackgroundPressed: Color(0xFF3A_3A3D),
+    controlDisabledBackground: Color(0xFF1C_1C1E),
+    border: Color(0xFF38_383A),
+    separator: Color(0xFF38_383A),
     switchTrack: Color(0xFF27_272A),
     switchThumb: Color(0xFFD9_D9D9),
 
@@ -198,7 +198,7 @@ public let OrcaDarkColors = OrcaColors(
     canvas: rgba(0.329, 0.329, 0.353),
     plate: rgba(0.255, 0.255, 0.283),
     plateGrid: rgba(0.9, 0.9, 0.9, 0.6),
-    canvasPanel: Color(0xFF2D_2D31),
+    canvasPanel: Color(0xFF1C_1C1E),
     canvasPanelSeparator: rgba(0.24, 0.24, 0.27),
     onCanvasPanel: Color(0xFFEF_EFF0),
     // ImGuiWrapper::COL_WINDOW_BG_DARK at 80 % and its text colour.
@@ -206,3 +206,21 @@ public let OrcaDarkColors = OrcaColors(
     onLegend: rgba(1, 1, 1, 0.88),
     isDark: true
 )
+
+extension OrcaColors {
+    /// PrintDeck: the accent chosen in Settings, "#RRGGBB".
+    func accented(_ hex: String) -> OrcaColors {
+        guard isDark, let value = UInt32(hex.drop { $0 == "#" }, radix: 16) else { return self }
+        let (red, green, blue) = (Double((value >> 16) & 255) / 255, Double((value >> 8) & 255) / 255, Double(value & 255) / 255)
+        func mixed(_ share: Double, _ base: Double) -> Color {
+            rgba(red * share + base * (1 - share), green * share + base * (1 - share), blue * share + base * (1 - share))
+        }
+        var colors = self
+        colors.accent = rgba(red, green, blue)
+        colors.accentPressed = mixed(0.75, 1)
+        colors.accentSubtle = mixed(0.14, 0.08)
+        colors.accentSelected = mixed(0.26, 0.08)
+        colors.onAccent = 0.3 * red + 0.59 * green + 0.11 * blue > 0.5 ? rgba(0, 0, 0) : rgba(1, 1, 1)
+        return colors
+    }
+}

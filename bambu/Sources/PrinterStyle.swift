@@ -17,59 +17,53 @@ struct PrintStartOptionsFields: View {
     }
 }
 
+/// Now Feed+'s accent colours, in its order.
 enum PrintLANAccent: String, CaseIterable, Identifiable {
-    case cyanogen, iceBlue, mint, lavender, silver, orange
+    case teal, sunset, tan, blue, indigo, purple, red, darkRed, orange, yellow, green, mint, cyan, cyanogen, sky
 
     var id: String { rawValue }
 
+    static let key = "printLANAccent"
+    /// The colour alone, which the slicer's pages read (OrcinusTheme).
+    static let hexKey = "printDeckAccentHex"
+
     /// The chosen one, for the Live Activity.
     static var current: PrintLANAccent {
-        UserDefaults.standard.string(forKey: "printLANAccent").flatMap(PrintLANAccent.init(rawValue:)) ?? .cyanogen
+        UserDefaults.standard.string(forKey: key).flatMap(PrintLANAccent.init(rawValue:)) ?? .cyanogen
     }
 
-    var hex: String { String(format: "#%02X%02X%02X", rgb.red, rgb.green, rgb.blue) }
-
-    var name: String {
+    private var value: UInt32 {
         switch self {
-        case .cyanogen: "Cyanogen"
-        case .iceBlue: L("IJsblauw")
-        case .mint: L("Mint")
-        case .lavender: L("Lavendel")
-        case .silver: L("Zilver")
-        case .orange: L("Oranje")
+        case .teal: 0x2EE6A6
+        case .sunset: 0xFF6A3D
+        case .tan: 0xD2A06E
+        case .blue: 0x0A84FF
+        case .indigo: 0x5E5CE6
+        case .purple: 0xBF5AF2
+        case .red: 0xFF453A
+        case .darkRed: 0xB01220
+        case .orange: 0xFF9F0A
+        case .yellow: 0xFFD60A
+        case .green: 0x30D158
+        case .mint: 0x63E6E2
+        case .cyan: 0x40C8E0
+        case .cyanogen: 0x00D4F5
+        case .sky: 0x64D2FF
         }
     }
 
-    var rgb: (red: UInt8, green: UInt8, blue: UInt8) {
-        switch self {
-        case .cyanogen: (0, 212, 245)
-        case .iceBlue: (112, 191, 255)
-        case .mint: (89, 217, 192)
-        case .lavender: (183, 161, 255)
-        case .silver: (210, 216, 224)
-        case .orange: (255, 135, 43)
-        }
+    var hex: String { String(format: "#%06X", value) }
+    var name: String { self == .darkRed ? "Dark Red" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+
+    private var parts: (red: Double, green: Double, blue: Double) {
+        (Double((value >> 16) & 255) / 255, Double((value >> 8) & 255) / 255, Double(value & 255) / 255)
     }
 
-    var fill: Color {
-        let color = rgb
-        return Color(red: Double(color.red) / 255, green: Double(color.green) / 255,
-                     blue: Double(color.blue) / 255)
-    }
-
-    var tint: Color {
-        let light: UIColor
-        switch self {
-        case .cyanogen: light = UIColor(red: 0.00, green: 0.38, blue: 0.46, alpha: 1)
-        case .iceBlue: light = UIColor(red: 0.10, green: 0.35, blue: 0.58, alpha: 1)
-        case .mint: light = UIColor(red: 0.04, green: 0.40, blue: 0.32, alpha: 1)
-        case .lavender: light = UIColor(red: 0.36, green: 0.25, blue: 0.62, alpha: 1)
-        case .silver: light = UIColor(red: 0.32, green: 0.36, blue: 0.41, alpha: 1)
-        case .orange: light = UIColor(red: 0.60, green: 0.22, blue: 0.04, alpha: 1)
-        }
-        let dark = UIColor(fill)
-        return Color(uiColor: UIColor { traits in traits.userInterfaceStyle == .dark ? dark : light })
-    }
+    var fill: Color { Color(red: parts.red, green: parts.green, blue: parts.blue) }
+    /// The app is dark throughout, so text takes the accent as it is.
+    var tint: Color { fill }
+    /// Text on a button of this colour.
+    var onFill: Color { 0.3 * parts.red + 0.59 * parts.green + 0.11 * parts.blue > 0.5 ? .black : .white }
 }
 
 private struct PrintLANAccentKey: EnvironmentKey {
@@ -83,12 +77,21 @@ extension EnvironmentValues {
     }
 }
 
+extension View {
+    /// A page of Now Feed+'s kind: black, with cards of one even shade.
+    func printDeckPage() -> some View {
+        scrollContentBackground(.hidden)
+            .background(Color.black)
+            .environment(\.defaultMinListRowHeight, 50)
+    }
+}
+
 enum PrintLANTheme {
     static let actionText = Color(white: 0.10)
     static let canvas = adaptive(light: UIColor(white: 0.97, alpha: 1),
-                                 dark: UIColor(white: 0.095, alpha: 1))
+                                 dark: .black)
     static let surface = adaptive(light: UIColor(white: 0.92, alpha: 1),
-                                   dark: UIColor(white: 0.16, alpha: 1))
+                                   dark: UIColor(red: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255, alpha: 1))
     static let status = adaptive(light: UIColor(red: 0.25, green: 0.39, blue: 0.24, alpha: 1),
                                   dark: UIColor(red: 0.66, green: 0.78, blue: 0.58, alpha: 1))
 
@@ -128,7 +131,7 @@ struct PrintLANPrimaryButton: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 12)
             .padding(.vertical, 3)
-            .foregroundStyle(PrintLANTheme.actionText)
+            .foregroundStyle(accent.onFill)
             .background(accent.fill.opacity(isEnabled ? (configuration.isPressed ? 0.76 : 1) : 0.45),
                         in: RoundedRectangle(cornerRadius: 12))
     }

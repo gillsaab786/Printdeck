@@ -34,10 +34,12 @@ extension EnvironmentValues {
 private struct OrcinusTheme: ViewModifier {
     let darkTheme: Bool?
     @Environment(\.colorScheme) private var colorScheme
+    /// PrintDeck's accent (Settings › Appearance), which the slicer's pages take too.
+    @AppStorage("printDeckAccentHex") private var accentHex = "#00D4F5"
 
     func body(content: Content) -> some View {
         let dark = darkTheme ?? (colorScheme == .dark)
-        let colors = dark ? OrcaDarkColors : OrcaLightColors
+        let colors = (dark ? OrcaDarkColors : OrcaLightColors).accented(accentHex)
         content
             .environment(\.orcaTheme, OrcaTheme(colors: colors))
             .environment(\.colorScheme, dark ? .dark : .light)
