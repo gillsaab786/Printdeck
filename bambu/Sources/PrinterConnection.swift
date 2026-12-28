@@ -2606,7 +2606,11 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
             return
         }
 
-        let name = "PrintLAN-\(job.id.uuidString).gcode.3mf"
+        // The print's own name, which the printer shows, in the characters its file system takes.
+        let title = String(job.name.replacingOccurrences(of: ".gcode.3mf", with: "").unicodeScalars.map { scalar in
+            scalar.isASCII && CharacterSet.alphanumerics.contains(scalar) ? Character(scalar) : "-"
+        }.prefix(40))
+        let name = "\(title.isEmpty ? "Print" : title)-\(job.id.uuidString.prefix(8)).gcode.3mf"
         let progress = Progress(totalUnitCount: -1)
         uploadAttemptJobID = job.id
         uploadProgress = progress

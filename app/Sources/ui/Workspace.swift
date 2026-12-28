@@ -22,6 +22,8 @@ enum WorkspaceTab: Hashable, CaseIterable {
     case device
     /// MainFrame's Project tab (ProjectPanel), after the device.
     case project
+    /// PrintDeck's saved prints and their queue.
+    case prints
     /// PrintDeck's own settings: printers, background, notifications and the backup.
     case settings
 }
@@ -63,6 +65,7 @@ struct Workspace: View {
     @Environment(\.documentReference) private var documentReference
     // GUI_App::on_init_inner() selects the Home tab first (MainFrame::tpHome);
     // -OrcinusTab <tab> opens another one, for screenshots in the simulator.
+    private let remainingPrints = RemainingPrints()
     @State private var shownTab: WorkspaceTab = Self.launchTab ?? .home
     // "Reload from disk"'s file dialog for a file the app can no longer read.
     @State private var reloadPicking = false
@@ -115,7 +118,7 @@ struct Workspace: View {
             layout: layout,
             sidebarVisible: Binding(get: { sidebarVisible }, set: { showSidebar($0) }),
             toggleDescription: sidebarVisible ? SidebarStrings.collapseSidebar : SidebarStrings.expandSidebar,
-            showsToggle: shownTab != .settings && !(shownTab == .device && plate.bambuPrinter)
+            showsToggle: shownTab != .settings && shownTab != .prints && !(shownTab == .device && plate.bambuPrinter)
         ) {
             if layout == .compact {
                 PhoneTabBar(items: phoneTabs, selected: phoneTab) { selectTab($0) }
@@ -290,6 +293,7 @@ struct Workspace: View {
             case .preview: "Preview"
             case .device: "Device"
             case .project: "Project"
+            case .prints: "Prints"
             case .settings: "Settings"
             }
             container.telemetry.screen(name)
@@ -303,17 +307,18 @@ struct Workspace: View {
         }
     }
 
-    /// The Project page is opened from Settings on a phone, whose width names five tabs.
+    /// The Project page is opened from Settings on a phone, whose width names six tabs.
     private var phoneTabs: [PhoneTabBar.Item] {
         let shown: [(WorkspaceTab, String, String)] = [
             (.home, catalog.translate("Home"), "house"),
             (.prepare, PrepareStrings.prepareTitle, "cube"),
             (.preview, PreviewStrings.previewTitle, "square.3.layers.3d"),
+            (.prints, "Prints", "square.stack"),
             (.device, catalog.translate("Device"), "printer"),
             (.settings, "Settings", "gearshape"),
         ]
         return shown.map { tab, title, icon in
-            PhoneTabBar.Item(id: WorkspaceTab.allCases.firstIndex(of: tab) ?? 0, title: title, icon: icon)
+            PhoneTabBar.Item(id: WorkspaceTab.allCases.firstIndex(of: tab) ?? 0, title: title, icon: icon, badge: tab == .prints ? remainingPrints.count : 0)
         }
     }
 
@@ -331,6 +336,7 @@ struct Workspace: View {
             OrcaTab(catalog.translate("Device"), icon: .tabMonitorActive),
             // MainFrame's Project tab (ProjectPanel), after the device.
             OrcaTab(catalog.translate("Project"), icon: .tabAuxiliaryActive),
+            OrcaTab("Prints", icon: .tabAuxiliaryActive),
             OrcaTab("Settings", icon: .cog),
         ]
     }
@@ -458,6 +464,12 @@ struct Workspace: View {
             } else {
                 TabPlaceholder(tab: tab)
             }
+        case .prints:
+            if shownTab == .prints {
+                PrintsTab { showTab(.device) }
+            } else {
+                TabPlaceholder(tab: tab)
+            }
         case .settings:
             if shownTab == .settings {
                 PrintDeckSettings(
@@ -568,7 +580,8 @@ extension WorkspaceTab {
         case .preview: tabPreview
         case .device: tabMonitor
         case .project: tabProject
-        // Not a page of the notebook: the Speed Dial does not list it.
+        // Not pages of the notebook: the Speed Dial does not list them.
+        case .prints: "printdeck_prints"
         case .settings: "printdeck_settings"
         }
     }

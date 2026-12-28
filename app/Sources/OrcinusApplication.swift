@@ -372,6 +372,7 @@ struct OrcinusRoot: View {
             .environment(\.documentReference) { [container] url in container.documentReference(to: url) }
             // "Send" of a Bambu Lab plate hands the sliced file to the printer's tab.
             .environment(\.printOnBambu) { url, name in BambuHub.shared.send(url, name: name) }
+            .environment(\.savePrint) { url, name in await BambuHub.shared.savePrint(url, name: name) }
             // SideEffect { catalog = orcaCatalog }: iPadOS's list of the shortcuts in the content's language.
             .modifier(ShortcutListCatalog())
             // OrcaSlicer's own texts, such as its settings and its pages', come from its catalogue.

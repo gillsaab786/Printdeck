@@ -12,6 +12,7 @@ public final class BambuHub: ObservableObject {
     let connection = PrinterConnection()
     let updates = PrintUpdates()
     let keepAlive = PrintKeepAlive()
+    private(set) lazy var library = PrintLibrary(hub: self)
     /// Pause or Resume tapped on the Live Activity, until the printer is reached.
     private var control: (resume: Bool, until: Date)?
     private var watching: Set<AnyCancellable> = []
@@ -159,15 +160,20 @@ public final class BambuHub: ObservableObject {
             keepAlive.report(printing: false)
             return
         }
+        // The connection holds the new status a moment after it tells of it, and the library asks the connection.
+        DispatchQueue.main.async { self.tell(status, serial: serial) }
+        keepAlive.report(printing: status.isPrintInProgress)
+        if control != nil { DispatchQueue.main.async { self.runControl(status) } }
+    }
+
+    private func tell(_ status: PrinterStatus, serial: String) {
+        let finished = library.follow(status)
         updates.receive(
             status, serial: serial, printer: model.isEmpty ? host : model,
             foreground: UIApplication.shared.applicationState == .active,
             liveActivity: flag("printLANLiveActivity"), alerts: flag("printLANPrintAlerts"),
-            stoppedByUser: connection.stopFeedback == .ended
+            stoppedByUser: connection.stopFeedback == .ended, finishedText: finished
         )
-        keepAlive.report(printing: status.isPrintInProgress)
-        // $status tells before the connection holds the new status; the command needs it held.
-        if control != nil { DispatchQueue.main.async { self.runControl(status) } }
     }
 
     /// The slicer hands over a sliced plate (.gcode.3mf) in a folder of its own, which goes with the job.
@@ -189,7 +195,15 @@ public final class BambuHub: ObservableObject {
         }
     }
 
-    private func prepare(_ job: PrinterJob) {
+    /// The options new prints start with (Settings › Print defaults).
+    var printDefaults: PrinterStartOptions {
+        (defaults.object(forKey: "printLANPrintDefaults") as? Int).map(PrinterStartOptions.init(rawValue:)) ?? PrinterStartOptions()
+    }
+
+    /// Keeps a sliced plate for the queue. Tells what went wrong, or nil.
+    public func savePrint(_ file: URL, name: String) async -> String? { await library.add(file, name: name) }
+
+    func prepare(_ job: PrinterJob) {
         // Match the plate's filaments to the AMS slots by material, then by colour.
         let sources = Dictionary(uniqueKeysWithValues: job.usedFilaments.map { index in
             (index, connection.printSources(for: job, filament: index).filter { !$0.isExternal })

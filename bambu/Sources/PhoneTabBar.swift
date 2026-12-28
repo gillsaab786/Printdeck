@@ -8,11 +8,13 @@ public struct PhoneTabBar: View {
         public let id: Int
         let title: String
         let icon: String
+        let badge: Int
 
-        public init(id: Int, title: String, icon: String) {
+        public init(id: Int, title: String, icon: String, badge: Int = 0) {
             self.id = id
             self.title = title
             self.icon = icon
+            self.badge = badge
         }
     }
 
@@ -57,8 +59,21 @@ public struct PhoneTabBar: View {
                             .symbolVariant(shown ? .fill : .none)
                             .font(.system(size: 21, weight: .medium))
                             .frame(height: 25)
+                            .overlay(alignment: .topTrailing) {
+                                if item.badge > 0 {
+                                    Text(item.badge > 99 ? "99+" : "\(item.badge)")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 4)
+                                        .frame(minWidth: 16, minHeight: 16)
+                                        .background(Color(red: 1, green: 0x45 / 255, blue: 0x3A / 255), in: Capsule())
+                                        .fixedSize()
+                                        .offset(x: 9, y: -4)
+                                        .accessibilityLabel("\(item.badge) to print")
+                                }
+                            }
                         Text(item.title)
-                            .font(.system(size: 11.5, weight: shown ? .semibold : .regular))
+                            .font(.system(size: 11, weight: shown ? .semibold : .regular))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }

@@ -346,6 +346,19 @@ struct PrinterJob: Identifiable, Sendable {
         _ = try archive.extract(entry, to: destination)
     }
 
+    /// The slicer's own estimate of the plate: slice_info.config's prediction (seconds) and weight (grams).
+    static func sliceFacts(file: URL) -> (seconds: Int?, grams: Double?) {
+        guard let archive = try? Archive(url: file, accessMode: .read),
+              let data = readMetadata(archive, path: "Metadata/slice_info.config") else { return (nil, nil) }
+        let xml = String(decoding: data, as: UTF8.self)
+        func value(_ key: String) -> Double? {
+            guard let match = xml.range(of: #"key="\#(key)"\s+value="[0-9.]+""#, options: .regularExpression) else { return nil }
+            return xml[match].split(separator: "\"").last.flatMap { Double($0) }
+        }
+        let seconds = value("prediction").flatMap { $0 > 0 && $0 < 10_000_000 ? Int($0) : nil }
+        return (seconds, value("weight").flatMap { $0 > 0 ? $0 : nil })
+    }
+
     static func savedThumbnail(file: URL) throws -> CGImage? {
         let archive = try Archive(url: file, accessMode: .read)
         let plates = slicedPlates(in: archive)

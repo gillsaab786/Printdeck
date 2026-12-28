@@ -19,7 +19,7 @@ final class PhoneLayoutTests: XCTestCase {
         app.buttons["Add a 20 mm test cube"].tap()
         app.acceptPrimitiveSize()
         picture("2-prepare")
-        for (index, tab) in ["Home", "Preview", "Device", "Settings"].enumerated() {
+        for (index, tab) in ["Home", "Preview", "Prints", "Device", "Settings"].enumerated() {
             app.buttons[tab].firstMatch.tap()
             picture("\(index + 3)-\(tab)")
         }

@@ -358,6 +358,10 @@ struct PreviewScreen: View {
     @Environment(\.toolpathsExport) private var toolpathsExport
     @Environment(\.documentReference) private var documentReference
     @Environment(\.printOnBambu) private var printOnBambu
+    @Environment(\.savePrint) private var savePrint
+    /// "Saved" stands on the button for a moment.
+    @State private var printSaved = false
+    @State private var saveProblem: String?
     @Environment(\.openURL) private var openURL
 
     init(
@@ -471,7 +475,28 @@ struct PreviewScreen: View {
     /// A Bambu Lab printer without a print host: the plate's sliced file, the one "Export plate
     /// sliced file" writes, goes to the Device tab, which uploads it and starts the print.
     private func sendToBambu() {
-        guard let printOnBambu, !preparingBambu else { return }
+        guard let printOnBambu else { return }
+        exportForBambu { file, name in
+            printOnBambu(file, name)
+            printers.openDevice()
+        }
+    }
+
+    /// PrintDeck: the same file, kept in the app to print later.
+    private func saveForLater() {
+        guard let savePrint else { return }
+        exportForBambu { file, name in
+            saveProblem = await savePrint(file, name)
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            guard saveProblem == nil else { return }
+            printSaved = true
+            try? await Task.sleep(for: .seconds(2))
+            printSaved = false
+        }
+    }
+
+    private func exportForBambu(_ take: @escaping @MainActor (URL, String) async -> Void) {
+        guard !preparingBambu else { return }
         preparingBambu = true
         Task { @MainActor in
             defer { preparingBambu = false }
@@ -482,13 +507,22 @@ struct PreviewScreen: View {
             try? files.createDirectory(at: folder, withIntermediateDirectories: true)
             files.createFile(atPath: file.path(percentEncoded: false), contents: nil)
             if await slicedExport.export(documentReference(file)) {
-                printOnBambu(file, name)
-                printers.openDevice()
+                await take(file, name)
             } else {
                 // The export has shown its own message.
                 try? files.removeItem(at: folder)
             }
         }
+    }
+
+    private var saveButton: some View {
+        OrcaButton(printSaved ? "Saved ✓" : "Save to Prints", onClick: { saveForLater() }, enabled: printPlateEnabled && !preparingBambu)
+            .orcaButtonFillsWidth()
+            .alert("Not saved", isPresented: Binding(get: { saveProblem != nil }, set: { if !$0 { saveProblem = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(saveProblem ?? "")
+            }
     }
 
     /// GCodeViewer::toggle_belt_show_designed() of belt G-code (is_belt_view()), and
@@ -740,7 +774,10 @@ struct PreviewScreen: View {
     private var printButtons: some View {
         // The print button's exports: "Export G-code file", or "Export plate sliced file"
         // by default for a printer that takes a .gcode.3mf and has no host.
-        if state.exportsSlicedFile {
+        if state.bambuVendor, !state.canSendGcode, savePrint != nil {
+            // The file itself is shared from the Prints tab.
+            saveButton
+        } else if state.exportsSlicedFile {
             OrcaButton(
                 catalog.translate("Export plate sliced file"),
                 onClick: {
@@ -1204,7 +1241,8 @@ struct PreviewScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 SlicedInfo(result: result)
                 // PrintHost::upload: the G-code goes to a printer of the user.
-                HStack(alignment: .center, spacing: 0) {
+                HStack(alignment: .center, spacing: 8) {
+                    if state.bambuVendor, !state.canSendGcode, savePrint != nil { saveButton }
                     OrcaButton(
                         CoreUIStrings.printerHostSend,
                         onClick: {

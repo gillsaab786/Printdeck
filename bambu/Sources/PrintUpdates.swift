@@ -23,13 +23,14 @@ final class PrintUpdates: ObservableObject {
     private var delivery: Task<Void, Never>?
 
     func receive(_ status: PrinterStatus, serial: String, printer: String, foreground: Bool,
-                 liveActivity: Bool, alerts: Bool, stoppedByUser: Bool) {
+                 liveActivity: Bool, alerts: Bool, stoppedByUser: Bool, finishedText: String? = nil) {
         let previous = previousSerial == serial ? previousState : nil
         previousSerial = serial
         previousState = status.state
         if alerts, foreground, status.isPrintInProgress { askForAlertsOnce() }
         if alerts, let previous, previous != status.state {
-            sendAlert(for: status, previous: previous, serial: serial, printer: printer, stoppedByUser: stoppedByUser)
+            sendAlert(for: status, previous: previous, serial: serial, printer: printer, stoppedByUser: stoppedByUser,
+                      finishedText: finishedText)
         }
         keepFinishReminder(status, printer: printer, alerts: alerts)
         updateActivity(status, serial: serial, printer: printer, foreground: foreground, shown: liveActivity)
@@ -158,14 +159,15 @@ final class PrintUpdates: ObservableObject {
                    withCompletionHandler: nil)
     }
 
-    private func sendAlert(for status: PrinterStatus, previous: String, serial: String, printer: String, stoppedByUser: Bool) {
+    private func sendAlert(for status: PrinterStatus, previous: String, serial: String, printer: String, stoppedByUser: Bool,
+                           finishedText: String?) {
         guard ["RUNNING", "PREPARE", "PAUSE", "SLICING"].contains(previous) else { return }
         let deviceType = String(serial.prefix(3))
         let reason = status.filamentPrompt?.message ?? status.printFault?.message(deviceType: deviceType)
         let body: String
         switch status.state {
         case "PAUSE": body = reason ?? "The print is paused. Check the printer."
-        case "FINISH": body = "The print is finished."
+        case "FINISH": body = finishedText ?? "The print is finished."
         case "FAILED" where status.printWasCanceled || (stoppedByUser && status.printFault == nil): return
         case "FAILED": body = reason ?? "The print failed. Check the printer."
         default: return

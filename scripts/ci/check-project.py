@@ -11,7 +11,7 @@ app = {
     "sources": [{"path": "scripts/ci/check-app.swift"}, {"path": "widget/PrintControlIntent.swift"}],
     "dependencies": [{"target": "BambuPrint"}, {"target": "PrintLiveWidget"}],
     "postCompileScripts": [{"name": "Resources", "basedOnDependencyAnalysis": False, "script":
-        'bambu="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Bambu"; mkdir -p "$bambu"; cp -R "$SRCROOT/bambu/Resources/." "$bambu/"'}],
+        'bambu="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Bambu"; mkdir -p "$bambu"; cp -R "$SRCROOT/bambu/Resources/." "$bambu/"; cp -R "$SRCROOT/tests/prints" "$bambu/../"'}],
     "settings": {"base": {"PRODUCT_BUNDLE_IDENTIFIER": "com.gillsaab.printdeck", "GENERATE_INFOPLIST_FILE": "YES",
                           "INFOPLIST_KEY_NSSupportsLiveActivities": "YES", "INFOPLIST_KEY_UILaunchScreen_Generation": "YES"}},
 }
