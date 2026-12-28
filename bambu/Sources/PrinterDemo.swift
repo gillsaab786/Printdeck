@@ -135,7 +135,7 @@ enum PrinterDemoActivity: String, CaseIterable, Identifiable {
 struct PrinterDemoView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var connection = PrinterConnection.demo()
-    @State private var model: PrinterDemoModel = .x2d
+    @State private var model: PrinterDemoModel = .a1
     @State private var activity: PrinterDemoActivity = .printing
     @State private var defaults = PrinterStartOptions()
 

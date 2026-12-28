@@ -47,7 +47,7 @@ jobs:
           status=0
           xcodebuild test -project PrintDeck.xcodeproj -scheme Orcinus -destination "id=$udid" -derivedDataPath build/ui \
             -skipPackagePluginValidation -skipMacroValidation -resultBundlePath ui.xcresult ARCHS=arm64 \
-            -only-testing:OrcinusUITests/PhoneLayoutTests OTHER_LDFLAGS='$(inherited)' > ui.log 2>&1 || status=$?
+            -only-testing:OrcinusUITests/PhoneLayoutTests OTHER_LDFLAGS= GCC_PREPROCESSOR_DEFINITIONS= > ui.log 2>&1 || status=$?
           grep -E 'error:|passed|failed' ui.log | sort -u | head -40
           mkdir -p shots; xcrun xcresulttool export attachments --path ui.xcresult --output-path shots || true
           exit $status

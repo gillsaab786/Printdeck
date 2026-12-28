@@ -50,7 +50,7 @@ jobs:
         run: |
           xcodebuild build -project Check.xcodeproj -scheme Check -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/check-sim ARCHS=arm64 \
-            OTHER_LDFLAGS='$(inherited)' GCC_PREPROCESSOR_DEFINITIONS='$(inherited)' > sim.log 2>&1 \
+            OTHER_LDFLAGS= GCC_PREPROCESSOR_DEFINITIONS= > sim.log 2>&1 \
             || { grep -E 'error:' sim.log | sort -u | head -30; tail -20 sim.log; exit 1; }
           app="$(ls -d build/check-sim/Build/Products/Debug-iphonesimulator/Check.app)"
           udid="$(xcrun simctl list devices available | grep -E 'iPhone 1[67] Pro Max' | tail -1 | grep -oE '[0-9A-F-]{36}')"
