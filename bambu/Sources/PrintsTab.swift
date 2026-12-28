@@ -13,11 +13,21 @@ public struct PrintsTab: View {
     @State private var renaming: SavedPrint?
     @State private var newName = ""
     @State private var importing = false
+    /// The folder shown; nil for every print.
+    @State private var folder: UUID?
+    @State private var naming: FolderNaming?
+    @State private var folderName = ""
+    @State private var planning = false
     private let onOpenDevice: () -> Void
 
     public init(onOpenDevice: @escaping () -> Void) { self.onOpenDevice = onOpenDevice }
 
-    private var picked: [SavedPrint] { library.remaining.filter { chosen.contains($0.id) } }
+    /// What a name typed in is for.
+    private enum FolderNaming { case new(print: UUID?), rename(UUID) }
+
+    private var remaining: [SavedPrint] { library.remaining.filter { folder == nil || $0.folder == folder } }
+    private var printed: [SavedPrint] { library.printed.filter { folder == nil || $0.folder == folder } }
+    private var picked: [SavedPrint] { remaining.filter { chosen.contains($0.id) } }
 
     public var body: some View {
         NavigationStack {
@@ -26,12 +36,13 @@ public struct PrintsTab: View {
                     Section { RunCard(library: library, run: run, status: connection.status, onOpenDevice: onOpenDevice) }
                         .listRowBackground(PrintLANTheme.surface)
                 }
+                if !library.prints.isEmpty || !library.folders.isEmpty { folderSection }
                 remainingSection
-                if !library.printed.isEmpty { printedSection }
+                if !printed.isEmpty { printedSection }
             }
             .printDeckPage()
-            .overlay { if library.prints.isEmpty { empty } }
-            .safeAreaInset(edge: .bottom) { if library.run == nil, !library.remaining.isEmpty { startBar } }
+            .overlay { if library.prints.isEmpty, library.folders.isEmpty { empty } }
+            .safeAreaInset(edge: .bottom) { if library.run == nil, !remaining.isEmpty { startBar } }
             .navigationTitle("Prints")
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
@@ -51,7 +62,7 @@ public struct PrintsTab: View {
                 chosen = []
             }
         } message: { ids in
-            Text(ids.count == 1
+            Text(library.prints.filter { ids.contains($0.id) }.map(\.copiesLeft).reduce(0, +) == 1
                 ? "The print starts right away."
                 : "After each print, PrintDeck waits for you to clear the plate before it starts the next.")
         }
@@ -65,11 +76,26 @@ public struct PrintsTab: View {
             Button("Cancel", role: .cancel) {}
             Button("Save") { library.rename(print.id, to: newName) }
         }
+        .sheet(isPresented: $planning) {
+            PrintPlanner(library: library, connection: connection, prints: remaining) { chosen = $0 }
+                .environment(\.printLANAccent, accent)
+                .tint(accent.tint)
+        }
+        // Its own view: two alerts on one view would hide each other.
+        .background {
+            Color.clear.alert(isRenaming ? "Rename folder" : "New folder", isPresented: Binding(
+                get: { naming != nil }, set: { if !$0 { naming = nil } }
+            ), presenting: naming) { naming in
+                TextField("Name", text: $folderName)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") { name(naming) }
+            }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "3mf") ?? .data], allowsMultipleSelection: true) { result in
             guard case .success(let files) = result else { return }
             Task {
                 for file in files {
-                    if let problem = await library.add(file, name: file.lastPathComponent) {
+                    if let problem = await library.add(file, name: file.lastPathComponent, folder: folder) {
                         library.problem = "\(file.lastPathComponent): \(problem)"
                     }
                 }
@@ -92,19 +118,87 @@ public struct PrintsTab: View {
         }
     }
 
+    // MARK: Folders
+
+    private var isRenaming: Bool { if case .rename = naming { true } else { false } }
+
+    private func name(_ naming: FolderNaming) {
+        switch naming {
+        case .rename(let id): library.renameFolder(id, to: folderName)
+        case .new(let print):
+            guard let id = library.addFolder(folderName) else { return }
+            if let print { library.put(print, in: id) } else { folder = id }
+        }
+    }
+
+    private func ask(_ next: FolderNaming, _ name: String = "") {
+        folderName = name
+        naming = next
+    }
+
+    private var folderSection: some View {
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    FolderChip(title: "All", shown: folder == nil) { folder = nil }
+                    ForEach(library.folders) { item in
+                        let progress = library.progress(of: item.id)
+                        FolderChip(title: item.name, detail: progress.total > 0 ? "\(progress.done)/\(progress.total)" : nil, shown: folder == item.id) {
+                            folder = item.id
+                        }
+                        .contextMenu { folderMenu(item) }
+                    }
+                    FolderChip(title: "Folder", icon: "plus", shown: false) { ask(.new(print: nil)) }
+                }
+                .padding(.vertical, 2)
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            if let folder, let item = library.folders.first(where: { $0.id == folder }) {
+                let progress = library.progress(of: folder)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(progress.total == 0 ? "Nothing in \(item.name) yet" : "\(progress.done) of \(progress.total) printed").font(.headline)
+                        if progress.total > 0 { ProgressView(value: Double(progress.done), total: Double(progress.total)) }
+                    }
+                    SwiftUI.Menu { folderMenu(item) } label: {
+                        Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 32, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("More for \(item.name)")
+                }
+                .listRowBackground(PrintLANTheme.surface)
+            }
+            if !remaining.isEmpty {
+                PlannerRow(library: library, status: connection.status, prints: remaining) { planning = true }
+                    .listRowBackground(PrintLANTheme.surface)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func folderMenu(_ item: PrintFolder) -> some View {
+        Button { ask(.rename(item.id), item.name) } label: { Label("Rename folder", systemImage: "pencil") }
+        Button(role: .destructive) {
+            if folder == item.id { folder = nil }
+            library.deleteFolder(item.id)
+        } label: { Label("Delete folder, keep its prints", systemImage: "trash") }
+    }
+
     // MARK: To print
 
     private var remainingSection: some View {
-        let prints = library.remaining
+        let prints = remaining
         return Section {
             ForEach(prints) { print in
-                PrintRow(print: print, state: state(print), chosen: chosen.contains(print.id), choosable: library.run == nil,
+                PrintRow(print: print, folder: folderName(of: print), state: state(print), chosen: chosen.contains(print.id), choosable: library.run == nil,
                          onChoose: { choose(print.id) }) { menu(print) }
                     .swipeActions {
                         if library.run?.current != print.id { Button("Delete", role: .destructive) { deleting = print } }
                     }
             }
-            .onMove { library.move(from: $0, to: $1) }
+            .onMove { library.move(from: $0, to: $1, in: folder) }
         } header: {
             if !prints.isEmpty {
                 HStack {
@@ -117,6 +211,11 @@ public struct PrintsTab: View {
             if prints.count > 1 { Text("Hold and drag to change the order. Tap the circles to print only some.") }
         }
         .listRowBackground(PrintLANTheme.surface)
+    }
+
+    /// Where every print shows, its folder's name too.
+    private func folderName(of print: SavedPrint) -> String? {
+        folder == nil ? library.folders.first { $0.id == print.folder }?.name : nil
     }
 
     private func choose(_ id: UUID) {
@@ -136,9 +235,9 @@ public struct PrintsTab: View {
 
     private var printedSection: some View {
         Section {
-            ForEach(library.printed) { print in
+            ForEach(printed) { print in
                 HStack(spacing: 8) {
-                    PrintRow(print: print, state: .plain, chosen: false, choosable: false, onChoose: {}) { menu(print) }
+                    PrintRow(print: print, folder: folderName(of: print), state: .plain, chosen: false, choosable: false, onChoose: {}) { menu(print) }
                     Button("Again") { library.printAgain(print.id) }
                         .font(.subheadline.weight(.semibold))
                         .buttonStyle(.borderless)
@@ -150,7 +249,7 @@ public struct PrintsTab: View {
                 .swipeActions { Button("Delete", role: .destructive) { deleting = print } }
             }
         } header: {
-            Text("Printed · \(library.printed.count)")
+            Text("Printed · \(printed.count)")
         } footer: {
             Text("Again puts it back at the end of the list to print.")
         }
@@ -162,8 +261,32 @@ public struct PrintsTab: View {
         if library.run == nil {
             Button { starting = [print.id] } label: { Label("Print now", systemImage: "play") }
         }
+        if print.remaining {
+            // One line that keeps the menu open, so several taps count up.
+            ControlGroup {
+                Button { library.setCopies(print.id, to: print.copies - 1) } label: { Label("Fewer", systemImage: "minus") }
+                    .disabled(print.copies <= print.copiesDone + 1)
+                Button {} label: { Text("\(print.copies)×") }.disabled(true)
+                Button { library.setCopies(print.id, to: print.copies + 1) } label: { Label("More", systemImage: "plus") }
+            } label: {
+                Text("Copies")
+            }
+            .menuActionDismissBehavior(.disabled)
+        }
+        SwiftUI.Menu {
+            ForEach(library.folders) { item in
+                Button { library.put(print.id, in: item.id) } label: {
+                    if print.folder == item.id { Label(item.name, systemImage: "checkmark") } else { Text(item.name) }
+                }
+            }
+            if print.folder != nil { Button("No folder") { library.put(print.id, in: nil) } }
+            Button { ask(.new(print: print.id)) } label: { Label("New folder", systemImage: "folder.badge.plus") }
+        } label: { Label("Folder", systemImage: "folder") }
         if library.run?.current != print.id {
             if print.remaining {
+                if print.copiesLeft > 1 {
+                    Button { library.countCopy(print.id) } label: { Label("Count one copy as printed", systemImage: "plusminus") }
+                }
                 Button { library.markPrinted(print.id) } label: { Label("Mark as printed", systemImage: "checkmark") }
             } else {
                 Button { library.printAgain(print.id) } label: { Label("Move to the list to print", systemImage: "arrow.uturn.up") }
@@ -182,7 +305,7 @@ public struct PrintsTab: View {
     // MARK: Start
 
     private var startBar: some View {
-        let prints = picked.isEmpty ? library.remaining : picked
+        let prints = picked.isEmpty ? remaining : picked
         let minutes = PrintLibrary.minutes(prints)
         let what = picked.isEmpty ? (prints.count == 1 ? "Print" : "Print all \(prints.count)") : "Print \(prints.count) selected"
         return Button { starting = Set(prints.map(\.id)) } label: {
@@ -201,8 +324,36 @@ enum PrintRowState: Equatable {
     case printing(Int?)
 }
 
+private struct FolderChip: View {
+    let title: String
+    var detail: String?
+    var icon: String?
+    let shown: Bool
+    let onTap: () -> Void
+    @Environment(\.printLANAccent) private var accent
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 6) {
+                if let icon { Image(systemName: icon).font(.footnote.weight(.semibold)) }
+                Text(title).lineLimit(1)
+                if let detail { Text(detail).monospacedDigit().opacity(0.7) }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(shown ? accent.onFill : .white)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 38)
+            .background(shown ? accent.fill : PrintLANTheme.surface, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(shown ? .isSelected : [])
+    }
+}
+
 private struct PrintRow<Menu: View>: View {
     let print: SavedPrint
+    let folder: String?
     let state: PrintRowState
     let chosen: Bool
     let choosable: Bool
@@ -227,6 +378,7 @@ private struct PrintRow<Menu: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(print.name).font(.body.weight(.medium)).lineLimit(2)
                 HStack(spacing: 6) {
+                    if print.remaining, print.copies > 1 { StateChip(text: "\(print.copiesDone) of \(print.copies)", color: accent.fill) }
                     if let mark { StateChip(text: mark.text, color: mark.color) }
                     Text(facts).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -243,7 +395,7 @@ private struct PrintRow<Menu: View>: View {
     }
 
     private var facts: String {
-        [print.minutes.map(PrintTime.text),
+        [folder, print.minutes.map(PrintTime.text),
          print.grams.map { "\(Int($0.rounded())) g" },
          print.materials.isEmpty ? nil : Array(Set(print.materials)).sorted().joined(separator: ", ")]
             .compactMap { $0 }.joined(separator: " · ")
@@ -259,7 +411,7 @@ private struct PrintRow<Menu: View>: View {
         }
         let when = print.finished?.formatted(.dateTime.day().month().hour().minute()) ?? ""
         switch print.outcome {
-        case .waiting: return print.timesPrinted > 0 ? ("Printed \(print.timesPrinted)× before", .secondary) : nil
+        case .waiting: return print.timesPrinted > print.copiesDone ? ("Printed \(print.timesPrinted - print.copiesDone)× before", .secondary) : nil
         case .printed: return (print.timesPrinted > 1 ? "\(print.timesPrinted)× · \(when)" : when, .green)
         case .failed: return ("Failed", .red)
         case .stopped: return ("Stopped", .orange)
@@ -346,7 +498,7 @@ private struct RunCard: View {
             default:
                 EmptyView()
             }
-            if run.stage != .sending, !(run.stage == .printing && run.pending.isEmpty) {
+            if run.stage != .sending, !(run.stage == .printing && library.queued.count == 0) {
                 Button(run.stage == .printing ? "Stop after this one" : "End the queue", role: .destructive) { library.end() }
                     .buttonStyle(.borderless)
                     .frame(maxWidth: .infinity, minHeight: 36)
@@ -355,10 +507,15 @@ private struct RunCard: View {
         .padding(.vertical, 6)
     }
 
+    /// The current print, and which of its copies.
+    private var name: String? {
+        library.current.map { $0.copies > 1 ? "\($0.name) (\($0.copiesDone + 1) of \($0.copies))" : $0.name }
+    }
+
     private var title: String {
         switch run.stage {
-        case .sending: "Sending \(library.current?.name ?? "")"
-        case .printing: library.current?.name ?? "Printing"
+        case .sending: "Sending \(name ?? "")"
+        case .printing: name ?? "Printing"
         case .clearPlate: "Clear the plate"
         case .stopped: library.current?.name ?? "Queue stopped"
         }
@@ -378,10 +535,9 @@ private struct RunCard: View {
     }
 
     private var rest: String? {
-        let waiting = library.prints.filter { run.pending.contains($0.id) }
-        guard !waiting.isEmpty else { return nil }
-        let minutes = PrintLibrary.minutes(waiting)
-        return "\(waiting.count) more in the queue" + (minutes > 0 ? " · \(PrintTime.text(minutes))" : "")
+        let queued = library.queued
+        guard queued.count > 0 else { return nil }
+        return "\(queued.count) more in the queue" + (queued.minutes > 0 ? " · \(PrintTime.text(queued.minutes))" : "")
     }
 }
 

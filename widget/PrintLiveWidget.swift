@@ -6,6 +6,7 @@ import WidgetKit
 struct PrintDeckWidgets: WidgetBundle {
     var body: some Widget {
         PrintLiveWidget()
+        PrintHomeWidget()
     }
 }
 

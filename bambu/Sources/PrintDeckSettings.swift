@@ -50,8 +50,15 @@ public struct PrintDeckSettings: View {
                 }
                 .listRowBackground(PrintLANTheme.surface)
                 Section {
-                    page("Alerts & background", "Dynamic Island, notifications, keep running") {
+                    page("Alerts & background", "Dynamic Island, notifications, widget") {
                         notificationSection
+                        Section {
+                            LabeledContent("Widget", value: PrintShare.way)
+                        } header: {
+                            Text("Home Screen")
+                        } footer: {
+                            Text("Hold your Home Screen, tap Edit, then Add Widget, and look for PrintDeck. It shows the time left and the next print.")
+                        }
                         Section {
                             PrintKeepAliveOptions(keepAlive: hub.keepAlive)
                         } header: {

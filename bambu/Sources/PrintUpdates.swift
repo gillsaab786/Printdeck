@@ -99,7 +99,7 @@ final class PrintUpdates: ObservableObject {
         return last != state
     }
 
-    private func activityState(for status: PrinterStatus, serial: String) -> PrintActivityAttributes.ContentState {
+    func activityState(for status: PrinterStatus, serial: String) -> PrintActivityAttributes.ContentState {
         let progress = status.progress.map { min(max($0, 0), 100) }
         let now = Date()
         let finish = status.estimatedFinish.flatMap { $0 > now ? $0 : nil }

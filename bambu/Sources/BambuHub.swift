@@ -13,6 +13,7 @@ public final class BambuHub: ObservableObject {
     let updates = PrintUpdates()
     let keepAlive = PrintKeepAlive()
     private(set) lazy var library = PrintLibrary(hub: self)
+    private let widget = HomeWidget()
     /// Pause or Resume tapped on the Live Activity, until the printer is reached.
     private var control: (resume: Bool, until: Date)?
     private var watching: Set<AnyCancellable> = []
@@ -62,6 +63,12 @@ public final class BambuHub: ObservableObject {
                 self?.control(resume: resume)
             }
             .store(in: &watching)
+        // Told before the change is in place, so the widget looks a moment later.
+        library.objectWillChange.merge(with: NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in })
+            .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateWidget() }
+            .store(in: &watching)
+        updateWidget()
         keepAlive.lifecycle(background: UIApplication.shared.applicationState == .background)
         reconnect()
     }
@@ -166,6 +173,35 @@ public final class BambuHub: ObservableObject {
         if control != nil { DispatchQueue.main.async { self.runControl(status) } }
     }
 
+    private func updateWidget() {
+        // Before the first report the widget keeps what it shows, but for a printer never reached.
+        let status = connection.status
+        guard status != nil || PrintShare.load()?.active != true else { return }
+        let state = status.map { updates.activityState(for: $0, serial: serial) }
+        let printing = library.run?.stage == .printing || library.run?.stage == .sending
+        let next = library.run == nil ? library.remaining.first : library.next
+        let waiting = library.remaining
+        // The copy that is on is no longer waiting.
+        let on = printing && state?.ended == false ? library.current : nil
+        widget.show(PrintSnapshot(
+            printer: model.isEmpty ? "PrintDeck" : model,
+            status: state?.status ?? "Not connected",
+            active: state.map { !$0.ended } ?? false, paused: state?.paused ?? false,
+            name: on?.name ?? status?.file.map(Self.widgetTitle), progress: state?.progress,
+            startedAt: state?.startedAt, finishAt: state?.finishAt, minutesLeft: state?.minutesLeft,
+            next: next?.name, nextMinutes: next?.minutes,
+            waiting: max(0, waiting.map(\.copiesLeft).reduce(0, +) - (on == nil ? 0 : 1)),
+            waitingMinutes: max(0, PrintLibrary.minutes(waiting) - (on?.minutes ?? 0)),
+            clearPlate: library.run?.stage == .clearPlate,
+            accent: PrintLANAccent.current.hex, updatedAt: Date()
+        ))
+    }
+
+    /// The name one gave the print: an upload has a mark of its own at its end.
+    static func widgetTitle(_ file: String) -> String {
+        file.replacingOccurrences(of: "(-[0-9A-Fa-f]{8})?(\\.gcode)?(\\.3mf)?$", with: "", options: .regularExpression)
+    }
+
     private func tell(_ status: PrinterStatus, serial: String) {
         let finished = library.follow(status)
         updates.receive(
@@ -174,6 +210,7 @@ public final class BambuHub: ObservableObject {
             liveActivity: flag("printLANLiveActivity"), alerts: flag("printLANPrintAlerts"),
             stoppedByUser: connection.stopFeedback == .ended, finishedText: finished
         )
+        updateWidget()
     }
 
     /// The slicer hands over a sliced plate (.gcode.3mf) in a folder of its own, which goes with the job.

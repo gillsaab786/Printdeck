@@ -905,6 +905,11 @@ public struct PlateSidebar: View {
             filamentsPreferredCount: viewModel.filamentsPreferredCount,
             onOpenSpeedDial: onOpenSpeedDial
         )
+        .environment(\.recipeActions, RecipeActions(
+            use: { await viewModel.useRecipe($0) },
+            choose: { viewModel.choose(.process(PresetChoice.Process(preset: ProfileId($0)))) },
+            save: { await viewModel.saveRecipe($0, over: $1) }
+        ))
         .onChange(of: createPrinterPending, initial: true) {
             if createPrinterPending {
                 viewModel.openCreatePrinter()
@@ -2208,6 +2213,7 @@ struct PlateSidebarContent: View {
                 OrcaIconButton(.compare, contentDescription: catalog.translate("Compare presets"), onClick: { comparing = true }, enabled: enabled)
             }
             OrcaSidebarSection {
+                if global { RecipeRow(presets: presets, enabled: enabled) }
                 HStack(alignment: .center, spacing: 0) {
                     OrcaComboField(
                         presets.map { $0.processes.selectedLabel($0.selection.process.value) } ?? "",

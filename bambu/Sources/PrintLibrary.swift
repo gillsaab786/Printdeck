@@ -16,9 +16,22 @@ struct SavedPrint: Codable, Identifiable, Equatable {
     var outcome = Outcome.waiting
     var finished: Date?
     var timesPrinted = 0
+    /// How many are wanted, and how many of them are done.
+    var copies = 1
+    var copiesDone = 0
+    var folder: UUID?
 
     /// Among the ones still to print. One printed before is again, once asked for.
     var remaining: Bool { outcome != .printed }
+    var copiesLeft: Int { remaining ? max(1, copies - copiesDone) : 0 }
+    /// For all the copies left.
+    var minutesLeft: Int? { minutes.map { $0 * copiesLeft } }
+}
+
+/// Saved prints that belong together, as the parts of one project do.
+struct PrintFolder: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
 }
 
 /// The saved prints in their order, and the run through the chosen ones.
@@ -39,9 +52,12 @@ final class PrintLibrary: ObservableObject {
         var file: String?
         /// Why it stands still.
         var reason: String?
+        /// Nothing comes after the print that is on, not even its other copies.
+        var ending = false
     }
 
     @Published private(set) var prints: [SavedPrint] = []
+    @Published private(set) var folders: [PrintFolder] = []
     @Published private(set) var run: Run?
     @Published var problem: String?
 
@@ -61,11 +77,31 @@ final class PrintLibrary: ObservableObject {
     var printed: [SavedPrint] { prints.filter { !$0.remaining }.sorted { ($0.finished ?? .distantPast) > ($1.finished ?? .distantPast) } }
     var current: SavedPrint? { run?.current.flatMap(print) }
     /// The next of the run, in the list's order.
-    var next: SavedPrint? { run.flatMap { run in prints.first { run.pending.contains($0.id) && $0.id != run.current } } }
+    var next: SavedPrint? {
+        guard let run else { return nil }
+        let again = run.stage == .printing || run.stage == .sending ? run.current : nil
+        return prints.first { run.pending.contains($0.id) && $0.id != run.current || $0.id == again && moreCopies($0, run) }
+    }
+
+    /// The print that is on is wanted once more after this time.
+    private func moreCopies(_ print: SavedPrint, _ run: Run) -> Bool { !run.ending && print.copiesLeft > 1 }
+
+    /// What comes after the current print in the run: how many times something starts, and how long it all takes.
+    var queued: (count: Int, minutes: Int) {
+        guard let run else { return (0, 0) }
+        var count = 0, minutes = 0
+        for print in prints {
+            let times = print.id == run.current ? (moreCopies(print, run) ? print.copiesLeft - 1 : 0)
+                : run.pending.contains(print.id) ? print.copiesLeft : 0
+            count += times
+            minutes += times * (print.minutes ?? 0)
+        }
+        return (count, minutes)
+    }
 
     func print(_ id: UUID) -> SavedPrint? { prints.first { $0.id == id } }
 
-    static func minutes(_ prints: [SavedPrint]) -> Int { prints.compactMap(\.minutes).reduce(0, +) }
+    static func minutes(_ prints: [SavedPrint]) -> Int { prints.compactMap(\.minutesLeft).reduce(0, +) }
 
     // MARK: Files
 
@@ -80,6 +116,7 @@ final class PrintLibrary: ObservableObject {
 
     private struct Index: Codable {
         var prints: [SavedPrint]
+        var folders: [PrintFolder]
         var run: Run?
     }
 
@@ -88,6 +125,7 @@ final class PrintLibrary: ObservableObject {
     private func load() {
         guard let data = try? Data(contentsOf: Self.index), let index = try? JSONDecoder().decode(Index.self, from: data) else { return }
         prints = index.prints.filter { FileManager.default.fileExists(atPath: Self.file($0.id).path(percentEncoded: false)) }
+        folders = index.folders
         run = index.run
         // The app was closed before the printer took the print: nothing goes on by itself.
         if run?.stage == .sending { hold("PrintDeck was closed before this print started.") }
@@ -95,12 +133,12 @@ final class PrintLibrary: ObservableObject {
     }
 
     private func keep() {
-        guard let data = try? JSONEncoder().encode(Index(prints: prints, run: run)) else { return }
+        guard let data = try? JSONEncoder().encode(Index(prints: prints, folders: folders, run: run)) else { return }
         try? data.write(to: Self.index, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     /// Copies a sliced plate into the app. Tells what is wrong with it, or nil.
-    func add(_ source: URL, name: String) async -> String? {
+    func add(_ source: URL, name: String, folder: UUID? = nil) async -> String? {
         let id = UUID()
         let title = Self.title(name)
         let result = await Task.detached(priority: .userInitiated) { () -> Result<SavedPrint, Error> in
@@ -125,7 +163,8 @@ final class PrintLibrary: ObservableObject {
             }
         }.value
         switch result {
-        case .success(let print):
+        case .success(var print):
+            print.folder = folder.flatMap { id in folders.contains { $0.id == id } ? id : nil }
             prints.append(print)
             keep()
             return nil
@@ -158,6 +197,8 @@ final class PrintLibrary: ObservableObject {
         guard let index = prints.firstIndex(where: { $0.id == id }) else { return }
         var print = prints.remove(at: index)
         print.outcome = .waiting
+        print.copies = 1
+        print.copiesDone = 0
         prints.append(print)
         keep()
     }
@@ -167,19 +208,81 @@ final class PrintLibrary: ObservableObject {
         change(id) {
             $0.outcome = .printed
             $0.finished = Date()
+            $0.copiesDone = $0.copies
         }
         run?.pending.remove(id)
         keep()
     }
 
-    func move(from source: IndexSet, to destination: Int) {
+    /// Counts one copy as done, for one the app lost track of.
+    func countCopy(_ id: UUID) {
+        guard run?.current != id, let print = print(id), print.remaining else { return }
+        guard print.copiesLeft > 1 else {
+            markPrinted(id)
+            return
+        }
+        change(id) {
+            $0.copiesDone += 1
+            $0.timesPrinted += 1
+            $0.outcome = .waiting
+        }
+    }
+
+    /// How many are wanted in all; at least the ones done and one more.
+    func setCopies(_ id: UUID, to copies: Int) {
+        change(id) { $0.copies = min(99, max($0.copiesDone + 1, copies)) }
+    }
+
+    /// Moves within the prints shown: those of one folder keep their places among the others.
+    func move(from source: IndexSet, to destination: Int, in folder: UUID? = nil) {
         var order = remaining
-        let moved = source.map { order[$0] }
+        let places = order.indices.filter { folder == nil || order[$0].folder == folder }
+        var shown = places.map { order[$0] }
+        let moved = source.map { shown[$0] }
         let target = destination - source.filter { $0 < destination }.count
-        for index in source.sorted(by: >) { order.remove(at: index) }
-        order.insert(contentsOf: moved, at: target)
+        for index in source.sorted(by: >) { shown.remove(at: index) }
+        shown.insert(contentsOf: moved, at: target)
+        for (place, print) in zip(places, shown) { order[place] = print }
         prints = order + prints.filter { !$0.remaining }
         keep()
+    }
+
+    // MARK: Folders
+
+    /// The folder of that name, made when there is none; nil for an empty name.
+    @discardableResult
+    func addFolder(_ name: String) -> UUID? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        if let known = folders.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { return known.id }
+        let folder = PrintFolder(name: name)
+        folders.append(folder)
+        keep()
+        return folder.id
+    }
+
+    func renameFolder(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = folders.firstIndex(where: { $0.id == id }) else { return }
+        folders[index].name = name
+        keep()
+    }
+
+    /// The folder goes, its prints stay.
+    func deleteFolder(_ id: UUID) {
+        folders.removeAll { $0.id == id }
+        for index in prints.indices where prints[index].folder == id { prints[index].folder = nil }
+        keep()
+    }
+
+    func put(_ id: UUID, in folder: UUID?) { change(id) { $0.folder = folder } }
+
+    /// How far a folder is, each copy counted.
+    func progress(of folder: UUID) -> (done: Int, total: Int) {
+        prints.filter { $0.folder == folder }.reduce((0, 0)) { sum, print in
+            let done = print.remaining ? print.copiesDone : max(print.copies, print.copiesDone)
+            return (sum.0 + done, sum.1 + done + print.copiesLeft)
+        }
     }
 
     func delete(_ id: UUID) {
@@ -227,6 +330,7 @@ final class PrintLibrary: ObservableObject {
     func end() {
         if run?.stage == .printing {
             run?.pending = []
+            run?.ending = true
         } else {
             starting?.cancel()
             if let jobID, hub.job?.id == jobID { hub.job = nil }
@@ -362,14 +466,17 @@ final class PrintLibrary: ObservableObject {
         let ours = run.file == nil || status.file == nil || status.file == run.file
         switch status.state {
         case "FINISH" where ours:
-            let name = print(id)?.name ?? "The print"
             change(id) {
-                $0.outcome = .printed
-                $0.finished = Date()
+                $0.copiesDone += 1
                 $0.timesPrinted += 1
+                $0.finished = Date()
+                $0.outcome = $0.copiesDone >= $0.copies ? .printed : .waiting
             }
+            let done = print(id)
+            let name = (done?.name ?? "The print") + (done.map { $0.copies > 1 ? " (\($0.copiesDone) of \($0.copies))" : "" } ?? "")
             jobID = nil
             self.run?.current = nil
+            if done?.remaining == true, !run.ending { self.run?.pending.insert(id) }
             guard let next else {
                 self.run = nil
                 keep()
@@ -394,7 +501,8 @@ final class PrintLibrary: ObservableObject {
             $0.finished = Date()
         }
         jobID = nil
-        if run?.pending.isEmpty == true {
+        let more = print(id).map { $0.copiesLeft > 1 } ?? false
+        if run?.ending == true || run?.pending.isEmpty == true && !more {
             // Nothing comes after it: its row tells what happened.
             run = nil
             keep()

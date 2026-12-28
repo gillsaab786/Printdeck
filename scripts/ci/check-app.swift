@@ -105,6 +105,8 @@ struct Page: View {
         check(!FileManager.default.fileExists(atPath: URL.applicationSupportDirectory.appending(path: "orca/escaped.json").path), "path outside")
         check((try? PrinterBackup.decoded(Data("{\"format\":\"other\",\"version\":1}".utf8))) == nil, "foreign file")
         await queue(check)
+        plan(check)
+        widget(check)
         let text = failures.isEmpty ? "PASSED" : "FAILED: " + failures.joined(separator: ", ")
         try? text.write(to: URL.documentsDirectory.appending(path: "selftest.txt"), atomically: true, encoding: .utf8)
         exit(0)
@@ -171,10 +173,102 @@ struct Page: View {
 
         // As the screenshots show it: one printed, one waiting for the plate.
         library.markPrinted(a)
+
+        // Two copies: the same one comes again, only after the tap, and is printed after the second.
+        library.setCopies(b, to: 2)
+        library.begin([b])
+        check(library.queued.count == 1, "one more copy")
+        _ = library.advance(Report(state: "RUNNING", file: "b", inProgress: true, startedHere: true))
+        check(library.next?.id == b, "the next is its copy")
+        let copy = library.advance(Report(state: "FINISH", file: "b", inProgress: false, startedHere: false))
+        check(copy?.contains("(1 of 2)") == true, "told which copy: \(copy ?? "")")
+        check(library.run?.stage == .clearPlate && library.next?.id == b && library.print(b)?.remaining == true, "waits before the second copy")
+        library.startNext()
+        _ = library.advance(Report(state: "RUNNING", file: "b", inProgress: true, startedHere: true))
+        _ = library.advance(Report(state: "FINISH", file: "b", inProgress: false, startedHere: false))
+        check(library.run == nil && library.print(b)?.outcome == .printed && library.print(b)?.copiesDone == 2, "both copies")
+        // "Stop after this one" leaves the other copies for later.
+        library.printAgain(b)
+        library.setCopies(b, to: 3)
+        library.begin([b, c])
+        _ = library.advance(Report(state: "RUNNING", file: "b", inProgress: true, startedHere: true))
+        library.end()
+        check(library.queued.count == 0 && library.next == nil, "nothing after it")
+        _ = library.advance(Report(state: "FINISH", file: "b", inProgress: false, startedHere: false))
+        check(library.run == nil && library.print(b)?.copiesLeft == 2, "two copies left")
+        // A copy that fails is not counted, and the queue stands still.
+        library.begin([b])
+        _ = library.advance(Report(state: "RUNNING", file: "b", inProgress: true, startedHere: true))
+        _ = library.advance(Report(state: "FAILED", file: "b", inProgress: false, startedHere: false))
+        check(library.run?.stage == .stopped && library.print(b)?.copiesLeft == 2, "a failed copy")
+        library.end()
+        library.markPrinted(b)
+        library.printAgain(b)
+
+        // Folders.
+        let folder = library.addFolder(" Charging station ")
+        check(folder != nil && library.addFolder("charging station") == folder && library.addFolder(" ") == nil, "folder")
+        library.printAgain(a)
+        library.put(a, in: folder)
+        library.put(b, in: folder)
+        let others = library.remaining.map(\.id)
+        library.move(from: IndexSet(integer: 0), to: 2, in: folder)
+        let ours = library.remaining.filter { $0.folder == folder }.map(\.id)
+        check(ours == others.filter { $0 != c }.reversed() && library.remaining.firstIndex { $0.id == c } == others.firstIndex(of: c), "moved within the folder")
+        library.setCopies(b, to: 3)
+        library.countCopy(b)
+        library.markPrinted(a)
+        check(library.progress(of: folder!) == (2, 4), "folder progress \(library.progress(of: folder!))")
+        check(PrintLibrary(hub: .shared).folders == library.folders, "folders kept")
+        library.addFolder("Exhaust shroud")
+        library.markPrinted(b)
+        library.printAgain(b)
+
         library.begin([b, c])
         _ = library.advance(Report(state: "RUNNING", file: "b", inProgress: true, startedHere: true))
         _ = library.advance(Report(state: "FINISH", file: "b", inProgress: false, startedHere: false))
         library.printAgain(a)
+        library.setCopies(a, to: 4)
+    }
+
+    private static func plan(_ check: (Bool, String) -> Void) {
+        func print(_ name: String, _ minutes: Int?, copies: Int = 1) -> SavedPrint {
+            var print = SavedPrint(name: name, model: "Bambu Lab A1")
+            print.minutes = minutes
+            print.copies = copies
+            return print
+        }
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func at(_ minutes: Int) -> Date { start.addingTimeInterval(Double(minutes) * 60) }
+        let prints = [print("a", 60, copies: 2), print("b", 300), print("c", 45), print("no time", nil)]
+        let plan = PrintPlan(prints, gap: 10)
+        check(plan.all(from: start).map(\.end) == [at(60), at(130), at(440), at(495)], "all done")
+        let before = plan.fitting(from: start, by: at(190))
+        check(before.map(\.title) == ["a (1 of 2)", "a (2 of 2)", "c"] && before.last?.end == at(185), "fits before leaving")
+        check(plan.away(from: at(190), by: at(700), without: before)?.name == "b", "left on while away")
+        check(plan.away(from: at(190), by: at(400), without: before) == nil, "nothing short enough")
+        check(PrintPlan(prints, printing: prints[0].id, gap: 0).all(from: start).last?.end == at(405), "one copy is on")
+        let late = PrintPlan.next(7 * 60, after: PrintPlan.next(22 * 60, after: Date()))
+        check(Calendar.current.component(.hour, from: late) == 7 && late > Date(), "next morning")
+    }
+
+    private static func widget(_ check: (Bool, String) -> Void) {
+        var snapshot = PrintSnapshot(
+            printer: "A1", status: "Printing", active: true, paused: false, name: "Case", progress: 10, startedAt: Date(),
+            finishAt: Date().addingTimeInterval(3600), minutesLeft: 60, next: nil, nextMinutes: nil, waiting: 0, waitingMinutes: 0,
+            clearPlate: false, accent: "#00D4F5", updatedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        check(PrintShare.save(snapshot) && PrintShare.load()?.name == "Case", "widget data")
+        let home = HomeWidget()
+        home.show(snapshot)
+        snapshot.progress = 40
+        snapshot.finishAt? += 60
+        snapshot.updatedAt = Date()
+        check(!home.needsUpdate(snapshot), "the clock alone is no news")
+        snapshot.paused = true
+        check(home.needsUpdate(snapshot), "a pause is")
+        check(BambuHub.widgetTitle("Phone stand-1a2B3c4D.gcode.3mf") == "Phone stand", "title of an upload")
+        check(BambuHub.widgetTitle("Phone stand.3mf") == "Phone stand", "title of a file")
     }
 }
 #endif

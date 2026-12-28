@@ -1442,3 +1442,69 @@ public struct ObjectListPlate: Hashable, Sendable {
         self.occupied = occupied
     }
 }
+
+// MARK: - Recipes (Recipes.swift)
+
+extension SidebarViewModel {
+    /// Once no change of the presets runs and no question about unsaved changes is open.
+    private func settled() async -> PlateState? {
+        try? await plateState.first(where: { !$0.busy && $0.presetChange == nil })
+    }
+
+    func useRecipe(_ recipe: PrintRecipe) async -> String? {
+        guard let start = await settled(), let presets = start.presets else { return "The slicer isn’t ready yet." }
+        guard presets.selection.printer.value == recipe.printer else { return "This recipe is for \(recipe.printer)." }
+        guard presets.processes.contains(where: { $0.name == recipe.process }) else {
+            return "Its settings are no longer in the slicer. Restore them from your backup, or save the recipe again."
+        }
+        if !recipe.bed.isEmpty, presets.bedType != recipe.bed, presets.bedTypes.contains(where: { $0.value == recipe.bed }) {
+            selectPreset.selectBedType(recipe.bed)
+        }
+        var left: String?
+        let slots = presets.selection.allFilaments
+        if slots.count != recipe.filaments.count {
+            left = "The filaments were left as they are: the recipe has \(recipe.filaments.count), your plate \(slots.count)."
+        } else {
+            for (index, name) in recipe.filaments.enumerated() where slots[index].value != name {
+                guard let now = await settled() else { return nil }
+                guard now.presets?.filaments.contains(where: { $0.name == name }) == true else {
+                    left = "\(name) isn’t among your filaments, so the filament was left as it is."
+                    continue
+                }
+                // As the sidebar's own list does (Plater::priv::on_select_preset()).
+                if slots.count == 1 {
+                    selectPreset(.slotFilament(PresetChoice.SlotFilament(preset: ProfileId(name))))
+                } else {
+                    plateFilaments.select(index, ProfileId(name))
+                }
+            }
+        }
+        guard let ready = await settled() else { return nil }
+        if ready.presets?.selection.process.value != recipe.process {
+            selectPreset(.process(PresetChoice.Process(preset: ProfileId(recipe.process))))
+        }
+        // One may have kept the old settings when asked about unsaved changes.
+        _ = await settled()
+        return left
+    }
+
+    func saveRecipe(_ name: String, over: Bool) async -> Result<PrintRecipe, RecipeProblem> {
+        guard await settled()?.presets != nil else { return .failure(RecipeProblem("The slicer isn’t ready yet.")) }
+        guard case .success(let checked) = await settingsTabs.checkPresetName(.print, name) else {
+            return .failure(RecipeProblem("The name could not be checked. Try again."))
+        }
+        switch checked.validation.check {
+        case .invalid: return .failure(RecipeProblem("This name can’t be used. Try another one."))
+        case .warning where !over: return .failure(RecipeProblem("There are already settings with this name. Choose another one."))
+        default: break
+        }
+        await settingsTabs.save(.print, PresetSave(name: name))
+        guard let presets = await settled()?.presets, presets.selection.process.value == name else {
+            return .failure(RecipeProblem("The settings could not be saved."))
+        }
+        return .success(PrintRecipe(
+            name: name, printer: presets.selection.printer.value, process: name,
+            filaments: presets.selection.allFilaments.map(\.value), bed: presets.bedTypeSelectable ? presets.bedType : ""
+        ))
+    }
+}

@@ -43,12 +43,7 @@ workflows:
           grep -E 'error:|\*\* BUILD' build.log | sort -u | head -80 || true
           exit $status
       - name: Package the IPA
-        script: |
-          app="build/DerivedData/Build/Products/Release-iphoneos/PrintDeck.app"
-          test -d "$app/PlugIns/PrintLiveWidget.appex"
-          mkdir -p Payload && cp -R "$app" Payload/
-          zip -qry PrintDeck.ipa Payload
-          ls -lh PrintDeck.ipa
+        script: bash scripts/ci/package-ipa.sh
     artifacts:
       - PrintDeck.ipa
       - build.log

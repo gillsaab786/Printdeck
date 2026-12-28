@@ -98,14 +98,7 @@ jobs:
           exit $status
 
       - name: Package the IPA
-        run: |
-          app="build/DerivedData/Build/Products/Release-iphoneos/PrintDeck.app"
-          test -d "$app/PlugIns/PrintLiveWidget.appex"
-          test -f "$app/Bambu/BambuPrinterCA.pem"
-          test -d "$app/orca/resources/profiles/BBL"
-          mkdir -p Payload && cp -R "$app" Payload/
-          zip -qry PrintDeck.ipa Payload
-          ls -lh PrintDeck.ipa
+        run: bash scripts/ci/package-ipa.sh
 
       - name: Keep the build log
         if: always()

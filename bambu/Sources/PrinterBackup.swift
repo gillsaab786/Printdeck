@@ -82,8 +82,11 @@ struct PrinterBackup: Codable {
 
     private static let switches = ["printerAutoConnect", "printerAutoPlayCamera", "printLANLiveActivity", "printLANPrintAlerts",
                                    PrintKeepAlive.enabledKey, PrintKeepAlive.locationKey, PrintKeepAlive.saverKey]
-    private static let numbers = [PrintUpdates.clearKey, "printLANPrintDefaults"]
-    private static let texts = ["printerHost", "printerSerial", "printerModel", PrintLANAccent.key, PrintLANAccent.hexKey]
+    private static let numbers = [PrintUpdates.clearKey, "printLANPrintDefaults"] + whole
+    private static let whole = [PrintPlan.gapKey, PrintPlan.leaveKey, PrintPlan.backKey]
+    private static let texts = ["printerHost", "printerSerial", "printerModel", PrintLANAccent.key, PrintLANAccent.hexKey, recipes]
+    /// The slicer's recipes (feature/sidebar), which are of use only with the presets they name.
+    private static let recipes = "printDeckRecipes"
 
     static func current(slicer: Bool) -> PrinterBackup {
         let defaults = UserDefaults.standard
@@ -95,7 +98,7 @@ struct PrinterBackup: Codable {
         }
         for key in switches { if let value = defaults.object(forKey: key) as? Bool { backup.settings[key] = .bool(value) } }
         for key in numbers { if let value = defaults.object(forKey: key) as? Double { backup.settings[key] = .number(value) } }
-        for key in texts { if let value = defaults.string(forKey: key) { backup.settings[key] = .text(value) } }
+        for key in texts where slicer || key != recipes { if let value = defaults.string(forKey: key) { backup.settings[key] = .text(value) } }
         if slicer { backup.slicer = slicerFiles() }
         return backup
     }
@@ -146,6 +149,8 @@ struct PrinterBackup: Codable {
             switch value {
             case .bool(let value) where Self.switches.contains(key): defaults.set(value, forKey: key)
             case .number(let value) where key == "printLANPrintDefaults": defaults.set(Int(exactly: value) ?? 15, forKey: key)
+            case .number(let value) where Self.whole.contains(key):
+                if let value = Int(exactly: value), (0..<1440).contains(value) { defaults.set(value, forKey: key) }
             case .number(let value) where Self.numbers.contains(key): defaults.set(value, forKey: key)
             case .text(let value) where Self.texts.contains(key): defaults.set(value, forKey: key)
             default: break
