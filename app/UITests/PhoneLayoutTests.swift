@@ -1,6 +1,7 @@
 import XCTest
 
-/// PrintDeck's five tabs on a phone, with a model on the plate and sliced.
+/// PrintDeck on a phone from its first start: the A1 chosen, a model on the plate, a recipe
+/// saved, the plate sliced and kept for the queue. Pictures of each step.
 final class PhoneLayoutTests: XCTestCase {
     @MainActor
     func testTabs() {
@@ -8,7 +9,6 @@ final class PhoneLayoutTests: XCTestCase {
         continueAfterFailure = true
         let app = XCUIApplication()
         app.launch()
-        app.ready()
         func picture(_ name: String) {
             Thread.sleep(forTimeInterval: 1)
             let shot = XCTAttachment(screenshot: XCUIScreen.main.drawnScreenshot())
@@ -17,24 +17,76 @@ final class PhoneLayoutTests: XCTestCase {
             add(shot)
         }
         // The buttons over the 3D view do not call themselves hittable.
-        func press(_ button: XCUIElement) {
-            guard button.exists else { return XCTFail("\(button) is missing") }
+        func press(_ button: XCUIElement, _ wait: TimeInterval = 10) {
+            guard button.waitForExistence(timeout: wait) else { return XCTFail("\(button) is missing") }
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
+        app.splashScreenGone()
+        chooseA1(app, picture)
+        app.ready()
         picture("1-start")
-        app.buttons["Prepare"].firstMatch.tap()
-        picture("2-prepare-empty")
+        press(app.buttons["Prepare"].firstMatch)
         press(app.buttons["Add a 20 mm test cube"])
-        app.acceptPrimitiveSize()
-        picture("2-prepare-model")
+        Thread.sleep(forTimeInterval: 3)
+        picture("2-prepare")
         press(app.buttons["Expand sidebar"].firstMatch)
-        picture("2-prepare-settings")
-        app.swipeUp()
-        picture("2-prepare-settings-lower")
-        press(app.buttons["Collapse sidebar"].firstMatch)
-        for (index, tab) in ["Home", "Preview", "Prints", "Device", "Settings"].enumerated() {
-            app.buttons[tab].firstMatch.tap()
-            picture("\(index + 3)-\(tab)")
+        picture("3-print-settings")
+        press(app.buttons["Recipe"].firstMatch)
+        let field = app.alerts.textFields.firstMatch
+        if field.waitForExistence(timeout: 5) { field.typeText("My recipe") }
+        picture("4-recipe-name")
+        app.alerts.buttons["Save"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 5)
+        picture("5-recipe-saved")
+        XCTAssertTrue(app.buttons["My recipe"].exists, "The recipe has its button")
+        press(app.buttons["Strong"].firstMatch)
+        Thread.sleep(forTimeInterval: 4)
+        picture("6-strong")
+        press(app.buttons["My recipe"].firstMatch)
+        Thread.sleep(forTimeInterval: 4)
+        picture("7-recipe-again")
+        // Beside the drawer.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.6)).tap()
+        press(app.buttons["Slice plate"].firstMatch)
+        let save = app.buttons["Save to Prints"].firstMatch
+        _ = save.waitForExistence(timeout: 90)
+        Thread.sleep(forTimeInterval: 15)
+        picture("8-preview")
+        press(save)
+        Thread.sleep(forTimeInterval: 6)
+        picture("9-saved")
+        press(app.buttons["Prints"].firstMatch)
+        picture("a-prints")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Print'")).count > 1, "The plate is in the queue")
+        press(app.buttons["Device"].firstMatch)
+        picture("b-device")
+        press(app.buttons["Settings"].firstMatch)
+        picture("c-settings")
+    }
+
+    @MainActor
+    private func chooseA1(_ app: XCUIApplication, _ picture: (String) -> Void) {
+        guard app.navigationBars["Printer Selection"].waitForExistence(timeout: 30) else { return }
+        UITestRun.setupChecked = true
+        let search = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.searchFields.firstMatch
+        if search.waitForExistence(timeout: 10) {
+            search.tap()
+            search.typeText("Bambu Lab A1\n")
         }
+        picture("0-setup")
+        let card = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "(label BEGINSWITH 'A1' OR label BEGINSWITH 'Bambu Lab A1') AND NOT (label CONTAINS 'mini')")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "The A1 is offered")
+        card.tap()
+        app.buttons["Next"].tap()
+        XCTAssertTrue(app.navigationBars["Filament Selection"].waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 2)
+        let finish = app.buttons["Finish"]
+        for _ in 0..<5 where !finish.exists {
+            app.buttons["Next"].tap()
+            _ = finish.waitForExistence(timeout: 5)
+        }
+        finish.tap()
+        XCTAssertTrue(app.buttons["Home"].waitForExistence(timeout: 60))
     }
 }

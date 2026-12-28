@@ -71,6 +71,10 @@ struct RecipeRow: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                chip("Recipe", icon: "plus", shown: false) {
+                    name = ""
+                    naming = true
+                }
                 ForEach(own) { recipe in
                     chip(recipe.name, shown: recipe.process == process) { run { await actions.use(recipe) } }
                         .contextMenu {
@@ -80,10 +84,6 @@ struct RecipeRow: View {
                 }
                 ForEach(readyOnes, id: \.preset) { item in
                     chip(item.title, shown: item.preset == process) { actions.choose(item.preset) }
-                }
-                chip("Save recipe", icon: "plus", shown: false) {
-                    name = ""
-                    naming = true
                 }
             }
         }

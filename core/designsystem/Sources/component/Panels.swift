@@ -3,18 +3,27 @@ import SwiftUI
 /// OrcaSlicer's sidebar collapse button (collapse.svg) in the top-left corner of
 /// the canvas.
 public struct OrcaSidebarToggle: View {
+    /// PrintDeck: another picture than the desktop's arrows, for a phone.
+    private let systemImage: String?
     private let contentDescription: String
     private let onClick: () -> Void
     @Environment(\.orcaTheme) private var theme
 
-    public init(contentDescription: String, onClick: @escaping () -> Void) {
+    public init(systemImage: String? = nil, contentDescription: String, onClick: @escaping () -> Void) {
+        self.systemImage = systemImage
         self.contentDescription = contentDescription
         self.onClick = onClick
     }
 
     public var body: some View {
         Button(action: onClick) {
-            OrcaIconView(.collapse, size: theme.dimensions.icon)
+            Group {
+                if let systemImage {
+                    Image(systemName: systemImage).font(.system(size: 17, weight: .medium)).foregroundStyle(theme.colors.accent)
+                } else {
+                    OrcaIconView(.collapse, size: theme.dimensions.icon)
+                }
+            }
                 .frame(width: 36, height: 36)
                 .orcaSurface(theme.colors.canvasPanel, in: theme.shapes.canvasPanel, elevation: 2)
                 .indication(in: theme.shapes.canvasPanel)

@@ -116,7 +116,7 @@ public struct OrcaSidebarLayout<TopBar: View, Sidebar: View, Content: View>: Vie
     }
 
     private var toggle: some View {
-        OrcaSidebarToggle(contentDescription: toggleDescription) { sidebarVisible.toggle() }
+        OrcaSidebarToggle(systemImage: layout == .compact ? "slider.horizontal.3" : nil, contentDescription: toggleDescription) { sidebarVisible.toggle() }
             .padding(sidebarTogglePadding)
     }
 
@@ -126,6 +126,10 @@ public struct OrcaSidebarLayout<TopBar: View, Sidebar: View, Content: View>: Vie
         let radius = drawer ? drawerCornerRadius : 0
         return sidebar
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The list scrolls away under the clock, not through it.
+            .overlay(alignment: .top) {
+                Color.clear.frame(height: 0).background(theme.colors.window, ignoresSafeAreaEdges: .top)
+            }
             .background(
                 UnevenRoundedRectangle(bottomTrailingRadius: radius, topTrailingRadius: radius, style: .circular)
                     .fill(theme.colors.window)
