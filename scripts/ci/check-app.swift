@@ -62,8 +62,7 @@ struct WidgetLooks: View {
     }
 
     private func look(_ family: WidgetFamily, _ active: Bool, _ width: CGFloat, _ height: CGFloat) -> some View {
-        HomeView(entry: PrintEntry(date: Date(), print: snapshot(active: active)))
-            .environment(\.widgetFamily, family)
+        HomeView(entry: PrintEntry(date: Date(), print: snapshot(active: active)), family: family)
             .padding(16).frame(width: width, height: height)
             .background(Color(red: 0.07, green: 0.07, blue: 0.08), in: RoundedRectangle(cornerRadius: 24))
     }

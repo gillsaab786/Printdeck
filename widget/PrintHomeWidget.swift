@@ -5,7 +5,7 @@ import WidgetKit
 struct PrintHomeWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "PrintDeckHome", provider: PrintTimeline()) { entry in
-            HomeView(entry: entry).containerBackground(for: .widget) { Color(red: 0.07, green: 0.07, blue: 0.08) }
+            SizedView(entry: entry).containerBackground(for: .widget) { Color(red: 0.07, green: 0.07, blue: 0.08) }
         }
         .configurationDisplayName("Print")
         .description("Time left and the next print.")
@@ -72,9 +72,15 @@ private extension PrintSnapshot {
 
 private func length(_ minutes: Int) -> String { minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m" }
 
-struct HomeView: View {
+private struct SizedView: View {
     let entry: PrintEntry
     @Environment(\.widgetFamily) private var family
+    var body: some View { HomeView(entry: entry, family: family) }
+}
+
+struct HomeView: View {
+    let entry: PrintEntry
+    let family: WidgetFamily
 
     var body: some View {
         if let print = entry.print {
