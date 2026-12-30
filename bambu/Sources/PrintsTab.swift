@@ -18,19 +18,21 @@ public struct PrintsTab: View {
     @State private var naming: FolderNaming?
     @State private var folderName = ""
     @State private var planning = false
-    @State private var preparing: [SavedModel]?
+    @State private var preparing: Preparing?
+    @State private var chosenModels: Set<UUID> = []
     @State private var deletingModel: SavedModel?
     @State private var deletingFolder: PrintFolder?
     private let onOpenDevice: () -> Void
     private let plateInUse: () -> Bool
-    private let onPrepare: ([URL], Bool) -> Void
+    private let onPrepare: ([URL], Bool, Bool) -> Void
     private let onOpenArchive: ([URL]) -> Void
 
     /// - plateInUse: whether models stand on the plate.
-    /// - onPrepare: puts files of the app on the plate, with the flag on an emptied one.
+    /// - onPrepare: puts files of the app on the plate, with the first flag on an emptied one, and
+    ///   with the second slices it at once.
     /// - onOpenArchive: shows what is in a ZIP archive.
     public init(onOpenDevice: @escaping () -> Void, plateInUse: @escaping () -> Bool = { false },
-                onPrepare: @escaping ([URL], Bool) -> Void = { _, _ in }, onOpenArchive: @escaping ([URL]) -> Void = { _ in }) {
+                onPrepare: @escaping ([URL], Bool, Bool) -> Void = { _, _, _ in }, onOpenArchive: @escaping ([URL]) -> Void = { _ in }) {
         self.onOpenDevice = onOpenDevice
         self.plateInUse = plateInUse
         self.onPrepare = onPrepare
@@ -40,6 +42,13 @@ public struct PrintsTab: View {
     /// What a name typed in is for.
     private enum FolderNaming { case new(print: UUID?), newFor(model: UUID), rename(UUID), renameModel(UUID) }
 
+    /// Models on their way to a plate that has others on it.
+    private struct Preparing {
+        let models: [SavedModel]
+        let slice: Bool
+    }
+
+    private var pickedModels: [SavedModel] { models.filter { chosenModels.contains($0.id) } }
     private var models: [SavedModel] { library.models.filter { folder == nil || $0.folder == folder } }
     private var nothing: Bool { library.prints.isEmpty && library.folders.isEmpty && library.models.isEmpty }
 
@@ -64,7 +73,9 @@ public struct PrintsTab: View {
             }
             .printDeckPage()
             .overlay { if nothing { empty } }
-            .safeAreaInset(edge: .bottom) { if library.run == nil, !remaining.isEmpty { startBar } }
+            .safeAreaInset(edge: .bottom) {
+                if !pickedModels.isEmpty { sliceBar } else if library.run == nil, !remaining.isEmpty { startBar }
+            }
             .navigationTitle("Prints")
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
@@ -82,9 +93,9 @@ public struct PrintsTab: View {
         }
         .confirmationDialog("The plate in Prepare isn’t empty", isPresented: Binding(
             get: { preparing != nil }, set: { if !$0 { preparing = nil } }
-        ), titleVisibility: .visible, presenting: preparing) { models in
-            Button("Empty it first") { prepare(models, emptied: true) }
-            Button("Add to what’s there") { prepare(models, emptied: false) }
+        ), titleVisibility: .visible, presenting: preparing) { wanted in
+            Button("Empty it first") { prepare(wanted, emptied: true) }
+            Button("Add to what’s there") { prepare(wanted, emptied: false) }
         } message: { _ in
             Text("Emptying can be undone in Prepare.")
         }
@@ -186,13 +197,18 @@ public struct PrintsTab: View {
     private var modelSection: some View {
         Section {
             ForEach(models) { model in
+                let chosen = chosenModels.contains(model.id)
                 HStack(spacing: 10) {
-                    Image(systemName: "cube.transparent")
-                        .font(.title3)
-                        .foregroundStyle(accent.fill)
-                        .frame(width: 44, height: 44)
-                        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .accessibilityHidden(true)
+                    Button { if chosen { chosenModels.remove(model.id) } else { chosenModels.insert(model.id) } } label: {
+                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                            .font(.title2)
+                            .foregroundStyle(chosen ? accent.fill : Color.secondary)
+                            .frame(width: 32, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Select \(model.name)")
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.name).font(.body.weight(.medium)).lineLimit(2)
                         HStack(spacing: 6) {
@@ -201,13 +217,13 @@ public struct PrintsTab: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    Button("Prepare") { ask([model]) }
+                    Button("Slice") { ask([model], slice: true) }
                         .font(.subheadline.weight(.semibold))
                         .buttonStyle(.borderless)
                         .padding(.horizontal, 12)
                         .frame(minHeight: 34)
                         .background(accent.fill.opacity(0.18), in: Capsule())
-                        .accessibilityLabel("Prepare \(model.name)")
+                        .accessibilityLabel("Slice \(model.name)")
                     SwiftUI.Menu { menu(model) } label: {
                         Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 28, height: 44).contentShape(Rectangle())
                     }
@@ -220,7 +236,7 @@ public struct PrintsTab: View {
         } header: {
             Text("Models · \(models.count)")
         } footer: {
-            Text("Prepare puts a model on the plate. Once it’s sliced, Save to Prints keeps its name and folder.")
+            Text("Slice uses your current print settings and opens Preview, where you send it to the printer or save it. To change settings first, tap ••• and Open in Prepare.")
         }
         .listRowBackground(PrintLANTheme.surface)
     }
@@ -233,7 +249,7 @@ public struct PrintsTab: View {
 
     @ViewBuilder
     private func menu(_ model: SavedModel) -> some View {
-        Button { ask([model]) } label: { Label("Prepare", systemImage: "cube") }
+        Button { ask([model]) } label: { Label("Open in Prepare", systemImage: "cube") }
         SwiftUI.Menu {
             ForEach(library.folders) { item in
                 Button { library.put(model: model.id, in: item.id) } label: {
@@ -248,13 +264,32 @@ public struct PrintsTab: View {
         Button(role: .destructive) { deletingModel = model } label: { Label("Delete", systemImage: "trash") }
     }
 
-    private func ask(_ models: [SavedModel]) {
-        if plateInUse() { preparing = models } else { prepare(models, emptied: false) }
+    /// To slice, the plate holds these alone; to prepare, one may add them to others.
+    private func ask(_ models: [SavedModel], slice: Bool = false) {
+        let wanted = Preparing(models: models, slice: slice)
+        if !plateInUse() { prepare(wanted, emptied: false) } else if slice { prepare(wanted, emptied: true) } else { preparing = wanted }
     }
 
-    private func prepare(_ models: [SavedModel], emptied: Bool) {
-        library.prepare(models.map(\.id), adding: !emptied && plateInUse())
-        onPrepare(models.map { PrintLibrary.file($0) }, emptied)
+    private func prepare(_ wanted: Preparing, emptied: Bool) {
+        chosenModels = []
+        library.prepare(wanted.models.map(\.id), adding: !emptied && plateInUse())
+        onPrepare(wanted.models.map { PrintLibrary.file($0) }, emptied, wanted.slice)
+    }
+
+    private var sliceBar: some View {
+        let models = pickedModels
+        return HStack(spacing: 10) {
+            Button { ask(models) } label: { Image(systemName: "cube").font(.title3.weight(.semibold)).frame(width: 50, height: 50) }
+                .buttonStyle(.plain)
+                .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel("Open in Prepare")
+            Button { ask(models, slice: true) } label: {
+                Label(models.count == 1 ? "Slice \(models[0].name)" : "Slice \(models.count) together", systemImage: "square.3.layers.3d").lineLimit(1)
+            }
+            .buttonStyle(PrintLANPrimaryButton())
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
     }
 
     // MARK: Folders
@@ -335,7 +370,7 @@ public struct PrintsTab: View {
             }
             let unsliced = models.filter { $0.sliced == 0 }
             if folder != nil, unsliced.count > 1 {
-                Button { ask(unsliced) } label: { Label("Prepare all \(unsliced.count) together", systemImage: "cube") }
+                Button { ask(unsliced) } label: { Label("Open all \(unsliced.count) in Prepare", systemImage: "cube") }
                     .listRowBackground(PrintLANTheme.surface)
             }
             if !remaining.isEmpty {

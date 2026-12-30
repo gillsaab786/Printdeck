@@ -118,11 +118,19 @@ final class PhoneLayoutTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Prints'")).firstMatch.tap()
         picture("j-project")
-        app.buttons["Prepare P1 port tile"].firstMatch.tap()
-        Thread.sleep(forTimeInterval: 3)
-        if app.buttons["Empty it first"].exists { app.buttons["Empty it first"].tap() }
+        // Two parts together, sliced as they are.
+        app.buttons["Select P1 port tile"].firstMatch.tap()
+        app.buttons["Select P3 slide"].firstMatch.tap()
+        picture("k-chosen")
+        app.buttons["Slice 2 together"].firstMatch.tap()
+        let save = app.buttons["Save to Prints"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 90))
+        Thread.sleep(forTimeInterval: 12)
+        picture("l-sliced")
+        save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         Thread.sleep(forTimeInterval: 6)
-        picture("k-part")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Prints'")).firstMatch.tap()
+        picture("m-project-sliced")
         XCTAssertEqual(app.state, .runningForeground)
     }
 

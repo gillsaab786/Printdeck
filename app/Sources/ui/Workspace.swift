@@ -473,9 +473,12 @@ struct Workspace: View {
                 PrintsTab(
                     onOpenDevice: { showTab(.device) },
                     plateInUse: { shell.plateInUse },
-                    onPrepare: { files, emptied in
+                    onPrepare: { files, emptied, slice in
                         showTab(.prepare)
-                        shell.prepareSaved(files, emptied: emptied)
+                        shell.prepareSaved(files, emptied: emptied, slice: slice ? {
+                            sliceRequested()
+                            shell.slice()
+                        } : nil)
                     },
                     onOpenArchive: { archives in
                         showTab(.prepare)

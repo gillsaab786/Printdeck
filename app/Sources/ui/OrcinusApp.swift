@@ -211,13 +211,22 @@ final class AppShellViewModel {
 
     var plateInUse: Bool { !plateFlow.value.objects.isEmpty }
 
-    /// Puts files of the app's own on the plate, as those of an archive.
-    func prepareSaved(_ files: [URL], emptied: Bool) {
+    /// Puts files of the app's own on the plate, as those of an archive, and then slices it by request.
+    func prepareSaved(_ files: [URL], emptied: Bool, slice: (() -> Void)?) {
         opened = nil
+        guard !plateFlow.value.busy else { return }
         if emptied { emptyPlate() }
         let project: (URL) -> Bool = { $0.pathExtension.lowercased() == "3mf" }
         func paths(_ files: [URL]) -> [ModelPath] { files.map { ModelPath($0.path(percentEncoded: false)) } }
         addModelToPlate.loadUnzipped(paths(files.filter(project)), paths(files.filter { !project($0) }))
+        guard let slice else { return }
+        Task { @MainActor [weak self, plateFlow] in
+            // Once the load is over with its questions; a load that failed leaves nothing to slice.
+            guard let done = try? await plateFlow.first(where: { !$0.busy && $0.plateQuestion == nil && $0.projectDrop == nil }), !done.objects.isEmpty else { return }
+            // The shell's own view of the plate follows a moment later.
+            for _ in 0..<20 where self?.plate.sliceEnabled != true { try? await Task.sleep(for: .milliseconds(100)) }
+            if self?.plate.sliceEnabled == true { slice() }
+        }
     }
 
     /// The questions of New Project and Open Project (Plater::close_with_confirm and the presets' check).
