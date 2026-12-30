@@ -206,6 +206,7 @@ struct PrinterView: View {
                     reader.scrollTo(jobID, anchor: .top)
                 }
             }
+            .printDeckTabRoom()
             .background(PrintLANTheme.canvas)
             .navigationTitle(showingDashboard ? "" : L("Printer"))
             .navigationBarTitleDisplayMode(.large)
@@ -1329,6 +1330,7 @@ struct PrinterView: View {
                     }
                 }
             }
+            .printDeckTabRoom()
             .navigationTitle(L("Diagnoselogboek"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
@@ -2150,6 +2152,7 @@ struct PrinterView: View {
                     NavigationLink {
                         PrinterValueEditor(title: fan.title, unit: "%", initial: status.fans[fan],
                                            limit: 100, step: 5) { connection.setFan(fan, percent: $0) }
+                            .printDeckTabRoom()
                     } label: {
                         LabeledContent(fan.title, value: status.fans[fan].map { "\($0)%" } ?? "—")
                     }
@@ -2167,6 +2170,7 @@ struct PrinterView: View {
                 PrinterValueEditor(title: heater.title, unit: "°C", initial: target, limit: limit, step: 5) {
                     connection.setTemperature(heater, degrees: $0, model: displayModel)
                 }
+                .printDeckTabRoom()
             } label: {
                 reading
             }
@@ -2190,7 +2194,7 @@ struct PrinterView: View {
                     }
                     if unit.canDry {
                         NavigationLink {
-                            AMSDryerEditor(connection: connection, unit: id)
+                            AMSDryerEditor(connection: connection, unit: id).printDeckTabRoom()
                         } label: {
                             Label(L("Filament drogen"), systemImage: "humidity")
                         }
@@ -2200,7 +2204,7 @@ struct PrinterView: View {
                     }
                     ForEach(slots) { slot in
                         NavigationLink {
-                            AMSFilamentEditor(connection: connection, slot: slot, model: displayModel)
+                            AMSFilamentEditor(connection: connection, slot: slot, model: displayModel).printDeckTabRoom()
                         } label: {
                             AMSSpoolLabel(slot: slot, model: displayModel)
                         }
@@ -2357,6 +2361,7 @@ private struct PrinterLANHelpLink: View {
                           systemImage: "5.circle")
                 }
             }
+            .printDeckTabRoom()
             .navigationTitle(L("Hulp bij LAN-bediening"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)

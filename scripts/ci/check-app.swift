@@ -40,7 +40,7 @@ struct Page: View {
             } else {
                 BambuPrinterTab()
             } }
-            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: PhoneTabBar.height) }
+            .environment(\.tabBarRoom, PhoneTabBar.height)
             PhoneTabBar(items: [
                 .init(id: 0, title: "Home", icon: "house"), .init(id: 1, title: "Prepare", icon: "cube"),
                 .init(id: 2, title: "Preview", icon: "square.3.layers.3d"), .init(id: 3, title: "Device", icon: "printer"),

@@ -81,7 +81,24 @@ extension EnvironmentValues {
     }
 }
 
+extension EnvironmentValues {
+    /// How high the phone's floating tab bar stands over the pages; 0 without one.
+    @Entry public var tabBarRoom: CGFloat = 0
+}
+
+private struct TabRoom: ViewModifier {
+    @Environment(\.tabBarRoom) private var room
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: room).allowsHitTesting(false) }
+    }
+}
+
 extension View {
+    /// Keeps a page's end, and a bar at it, clear of the tab bar. Each page of a navigation stack
+    /// needs its own: the stack passes no room of the views around it on to them.
+    func printDeckTabRoom() -> some View { modifier(TabRoom()) }
+
     /// A page of Now Feed+'s kind: black, with cards of one even shade.
     func printDeckPage() -> some View {
         scrollContentBackground(.hidden)

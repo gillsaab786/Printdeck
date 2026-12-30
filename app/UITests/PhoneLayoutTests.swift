@@ -19,6 +19,8 @@ final class PhoneLayoutTests: XCTestCase {
         // The buttons over the 3D view do not call themselves hittable.
         func press(_ button: XCUIElement, _ wait: TimeInterval = 10) {
             guard button.waitForExistence(timeout: wait) else { return XCTFail("\(button) is missing") }
+            // While the page settles, a button may give the whole screen for its place.
+            for _ in 0..<20 where button.frame.height > 300 { Thread.sleep(forTimeInterval: 0.5) }
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         app.splashScreenGone()
@@ -131,7 +133,9 @@ final class PhoneLayoutTests: XCTestCase {
         touch(app.buttons["Select P1 port tile"].firstMatch)
         touch(app.buttons["Select P3 slide"].firstMatch)
         picture("k-chosen")
-        touch(app.buttons["Slice 2 together"].firstMatch)
+        let slice = app.buttons["Slice 2 together"].firstMatch
+        XCTAssertLessThan(slice.frame.maxY, app.buttons["Home"].firstMatch.frame.minY + 4, "The button stands over the tab bar")
+        touch(slice)
         let save = app.buttons["Save to Prints"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 90))
         Thread.sleep(forTimeInterval: 12)

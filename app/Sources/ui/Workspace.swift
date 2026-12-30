@@ -148,6 +148,7 @@ struct Workspace: View {
                 ForEach(WorkspaceTab.allCases, id: \.self) { tab in
                     let shown = tab == shownTab
                     page(tab)
+                        .environment(\.tabBarRoom, layout == .compact ? PhoneTabBar.height : 0)
                         .opacity(shown ? 1 : 0)
                         .allowsHitTesting(shown)
                         .accessibilityHidden(!shown)

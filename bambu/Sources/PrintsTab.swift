@@ -76,6 +76,7 @@ public struct PrintsTab: View {
             .safeAreaInset(edge: .bottom) {
                 if !pickedModels.isEmpty { sliceBar } else if library.run == nil, !remaining.isEmpty { startBar }
             }
+            .printDeckTabRoom()
             .navigationTitle("Prints")
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {

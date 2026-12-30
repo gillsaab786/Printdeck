@@ -139,6 +139,7 @@ public struct PrintDeckSettings: View {
                 Section { ForEach(Page.allCases, id: \.self) { row($0) } }
                     .listRowBackground(PrintLANTheme.surface)
             }
+            .printDeckTabRoom()
             .printDeckPage()
             .navigationTitle("Settings")
             .toolbarTitleDisplayMode(.inlineLarge)
@@ -148,6 +149,7 @@ public struct PrintDeckSettings: View {
     private func subpage(_ page: Page) -> some View {
         NavigationStack {
             Form { contents(page).listRowBackground(PrintLANTheme.surface) }
+                .printDeckTabRoom()
                 .printDeckPage()
                 .navigationTitle(page.rawValue)
                 .navigationBarTitleDisplayMode(.inline)
