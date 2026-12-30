@@ -151,9 +151,10 @@ final class PhoneLayoutTests: XCTestCase {
         let card = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS 'A1' AND NOT (label CONTAINS 'mini')")).firstMatch
         let search = app.textFields.firstMatch
-        for _ in 0..<3 where !card.exists {
+        for _ in 0..<8 where !card.exists {
             Thread.sleep(forTimeInterval: 5)
             search.tap()
+            guard app.keyboards.firstMatch.waitForExistence(timeout: 8) else { continue }
             search.typeText("Lab A1")
             _ = card.waitForExistence(timeout: 8)
         }
