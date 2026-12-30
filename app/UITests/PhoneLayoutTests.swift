@@ -64,7 +64,7 @@ final class PhoneLayoutTests: XCTestCase {
         press(save)
         Thread.sleep(forTimeInterval: 6)
         picture("9-saved")
-        press(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Prints'")).firstMatch)
+        press(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Prints' AND NOT (label CONTAINS 'Save')")).firstMatch)
         picture("a-prints")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Print'")).count > 1, "The plate is in the queue")
         press(app.buttons["Device"].firstMatch)
@@ -123,18 +123,22 @@ final class PhoneLayoutTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Saved in Prints'")).firstMatch.tap()
         Thread.sleep(forTimeInterval: 3)
         picture("j-project")
+        func touch(_ button: XCUIElement) {
+            guard button.waitForExistence(timeout: 10) else { return XCTFail("\(button) is missing") }
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
         // Two parts together, sliced as they are.
-        app.buttons["Select P1 port tile"].firstMatch.tap()
-        app.buttons["Select P3 slide"].firstMatch.tap()
+        touch(app.buttons["Select P1 port tile"].firstMatch)
+        touch(app.buttons["Select P3 slide"].firstMatch)
         picture("k-chosen")
-        app.buttons["Slice 2 together"].firstMatch.tap()
+        touch(app.buttons["Slice 2 together"].firstMatch)
         let save = app.buttons["Save to Prints"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 90))
         Thread.sleep(forTimeInterval: 12)
         picture("l-sliced")
         save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         Thread.sleep(forTimeInterval: 6)
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Prints'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Prints' AND NOT (label CONTAINS 'Save')")).firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         picture("m-project-sliced")
         XCTAssertEqual(app.state, .runningForeground)
     }
