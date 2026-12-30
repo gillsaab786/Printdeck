@@ -34,6 +34,21 @@ struct PrintFolder: Codable, Identifiable, Equatable {
     var name: String
 }
 
+/// A model kept as it is, to slice later: a part of a project, or a file of its own.
+struct SavedModel: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    /// The file's own name, in a folder that goes by the id.
+    var file: String
+    var bytes: Int
+    var added = Date()
+    var folder: UUID?
+    /// How many prints were made of it.
+    var sliced = 0
+
+    var kind: String { (file as NSString).pathExtension.uppercased() }
+}
+
 /// The saved prints in their order, and the run through the chosen ones.
 ///
 /// A run never starts a print by itself but right after a tap: the printer cannot take a finished
@@ -58,8 +73,13 @@ final class PrintLibrary: ObservableObject {
 
     @Published private(set) var prints: [SavedPrint] = []
     @Published private(set) var folders: [PrintFolder] = []
+    @Published private(set) var models: [SavedModel] = []
     @Published private(set) var run: Run?
     @Published var problem: String?
+    /// A folder just saved, which the Prints tab opens at once.
+    var opening: UUID?
+    /// The saved models on the plate, whose next print goes by their name into their folder.
+    private(set) var preparing: [UUID] = []
 
     private unowned let hub: BambuHub
     private var connection: PrinterConnection { hub.connection }
@@ -118,6 +138,8 @@ final class PrintLibrary: ObservableObject {
         var prints: [SavedPrint]
         var folders: [PrintFolder]
         var run: Run?
+        /// Not in the lists of version 1.2.0.
+        var models: [SavedModel]?
     }
 
     private static var index: URL { folder.appending(path: "index.json") }
@@ -126,6 +148,7 @@ final class PrintLibrary: ObservableObject {
         guard let data = try? Data(contentsOf: Self.index), let index = try? JSONDecoder().decode(Index.self, from: data) else { return }
         prints = index.prints.filter { FileManager.default.fileExists(atPath: Self.file($0.id).path(percentEncoded: false)) }
         folders = index.folders
+        models = (index.models ?? []).filter { FileManager.default.fileExists(atPath: Self.file($0).path(percentEncoded: false)) }
         run = index.run
         // The app was closed before the printer took the print: nothing goes on by itself.
         if run?.stage == .sending { hold("PrintDeck was closed before this print started.") }
@@ -133,7 +156,7 @@ final class PrintLibrary: ObservableObject {
     }
 
     private func keep() {
-        guard let data = try? JSONEncoder().encode(Index(prints: prints, folders: folders, run: run)) else { return }
+        guard let data = try? JSONEncoder().encode(Index(prints: prints, folders: folders, run: run, models: models)) else { return }
         try? data.write(to: Self.index, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
@@ -177,6 +200,113 @@ final class PrintLibrary: ObservableObject {
         var title = name
         for end in [".3mf", ".gcode"] where title.lowercased().hasSuffix(end) { title.removeLast(end.count) }
         return title.isEmpty ? "Print" : title
+    }
+
+    // MARK: Models
+
+    private nonisolated static func home(_ model: UUID) -> URL { folder.appending(path: "Models/\(model.uuidString)", directoryHint: .isDirectory) }
+
+    nonisolated static func file(_ model: SavedModel) -> URL { home(model.id).appending(path: model.file) }
+
+    static let modelTypes = ["stl", "obj", "amf", "3mf", "step", "stp", "svg", "drc", "glb", "gltf", "fbx"]
+
+    /// "P1_port_tile.stl" reads "P1 port tile".
+    static func title(ofModel file: String) -> String {
+        readable((file as NSString).deletingPathExtension)
+    }
+
+    private static func readable(_ name: String) -> String {
+        let name = name.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? "Model" : name
+    }
+
+    /// The name for the project of an archive: its one folder, or its file without the number a download got.
+    static func title(ofArchive file: String, paths: [String]) -> String {
+        let tops = Set(paths.map { $0.contains("/") ? String($0.prefix { $0 != "/" }) : "" })
+        if let top = tops.first, tops.count == 1, !top.isEmpty { return readable(top) }
+        let name = (file as NSString).deletingPathExtension
+        return readable(name.replacingOccurrences(of: "(-\\d{1,2}| ?\\(\\d+\\))$", with: "", options: .regularExpression))
+    }
+
+    /// Copies models into the app, with a project's name into a new folder of that name.
+    /// The ids go with the files; a file that cannot be read keeps all of them out.
+    func addModels(_ files: [(url: URL, name: String)], project: String? = nil, folder: UUID? = nil) async -> Result<[SavedModel], Error> {
+        var made: [(URL, SavedModel)] = []
+        for file in files {
+            made.append((file.url, SavedModel(name: Self.title(ofModel: file.name), file: (file.name as NSString).lastPathComponent, bytes: 0)))
+        }
+        let copies = made
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<[SavedModel], Error> in
+            do {
+                var saved: [SavedModel] = []
+                for (source, model) in copies {
+                    let scoped = source.startAccessingSecurityScopedResource()
+                    defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+                    try FileManager.default.createDirectory(at: Self.home(model.id), withIntermediateDirectories: true)
+                    let target = Self.file(model)
+                    try FileManager.default.copyItem(at: source, to: target)
+                    var model = model
+                    model.bytes = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    saved.append(model)
+                }
+                return .success(saved)
+            } catch {
+                for (_, model) in copies { try? FileManager.default.removeItem(at: Self.home(model.id)) }
+                return .failure(error)
+            }
+        }.value
+        guard case .success(var saved) = result else { return result }
+        let place = project.map(newFolder) ?? folder.flatMap { id in folders.contains { $0.id == id } ? id : nil }
+        for index in saved.indices { saved[index].folder = place }
+        models += saved
+        if project != nil { opening = place }
+        keep()
+        return .success(saved)
+    }
+
+    /// A folder of its own even when the name is taken: an older version of a project stays as it is.
+    private func newFolder(_ name: String) -> UUID {
+        var title = name
+        var number = 2
+        while folders.contains(where: { $0.name.caseInsensitiveCompare(title) == .orderedSame }) {
+            title = "\(name) \(number)"
+            number += 1
+        }
+        let folder = PrintFolder(name: title)
+        folders.append(folder)
+        return folder.id
+    }
+
+    private func change(model id: UUID, _ edit: (inout SavedModel) -> Void) {
+        guard let index = models.firstIndex(where: { $0.id == id }) else { return }
+        edit(&models[index])
+        keep()
+    }
+
+    func rename(model id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { change(model: id) { $0.name = name } }
+    }
+
+    func put(model id: UUID, in folder: UUID?) { change(model: id) { $0.folder = folder } }
+
+    func delete(model id: UUID) {
+        models.removeAll { $0.id == id }
+        preparing.removeAll { $0 == id }
+        try? FileManager.default.removeItem(at: Self.home(id))
+        keep()
+    }
+
+    /// Which saved models are on the plate now: these alone, or these too.
+    func prepare(_ ids: [UUID], adding: Bool = false) { preparing = adding ? preparing + ids : ids }
+
+    /// Saves the plate that was sliced, by the name and in the folder of the model on it.
+    func addPlate(_ source: URL, name: String) async -> String? {
+        let on = preparing.compactMap { id in models.first { $0.id == id } }
+        let places = Set(on.map(\.folder))
+        let problem = await add(source, name: on.count == 1 ? on[0].name : name, folder: places.count == 1 ? on[0].folder : nil)
+        if problem == nil { for model in on { change(model: model.id) { $0.sliced += 1 } } }
+        return problem
     }
 
     // MARK: Editing
@@ -272,14 +402,23 @@ final class PrintLibrary: ObservableObject {
     func deleteFolder(_ id: UUID) {
         folders.removeAll { $0.id == id }
         for index in prints.indices where prints[index].folder == id { prints[index].folder = nil }
+        for index in models.indices where models[index].folder == id { models[index].folder = nil }
         keep()
+    }
+
+    /// The folder with all in it, but for a print that is on.
+    func deleteProject(_ id: UUID) {
+        for print in prints where print.folder == id { delete(print.id) }
+        for model in models where model.folder == id { delete(model: model.id) }
+        deleteFolder(id)
     }
 
     func put(_ id: UUID, in folder: UUID?) { change(id) { $0.folder = folder } }
 
-    /// How far a folder is, each copy counted.
+    /// How far a folder is, each copy counted, and each model that is still to slice.
     func progress(of folder: UUID) -> (done: Int, total: Int) {
-        prints.filter { $0.folder == folder }.reduce((0, 0)) { sum, print in
+        let unsliced = models.filter { $0.folder == folder && $0.sliced == 0 }.count
+        return prints.filter { $0.folder == folder }.reduce((0, unsliced)) { sum, print in
             let done = print.remaining ? print.copiesDone : max(print.copies, print.copiesDone)
             return (sum.0 + done, sum.1 + done + print.copiesLeft)
         }

@@ -133,6 +133,7 @@ struct WidgetLooks: View {
         check(!FileManager.default.fileExists(atPath: URL.applicationSupportDirectory.appending(path: "orca/escaped.json").path), "path outside")
         check((try? PrinterBackup.decoded(Data("{\"format\":\"other\",\"version\":1}".utf8))) == nil, "foreign file")
         await queue(check)
+        await project(check)
         plan(check)
         widget(check)
         let text = failures.isEmpty ? "PASSED" : "FAILED: " + failures.joined(separator: ", ")
@@ -260,6 +261,48 @@ struct WidgetLooks: View {
         _ = library.advance(Report(state: "FINISH", file: "b", inProgress: false, startedHere: false))
         library.printAgain(a)
         library.setCopies(a, to: 4)
+    }
+
+    /// A project out of an archive, its parts sliced one by one, and an index of the version before.
+    private static func project(_ check: (Bool, String) -> Void) async {
+        typealias Library = PrintLibrary
+        check(Library.title(ofArchive: "Vent_PETG-9.zip", paths: ["Avalon_Q_vent/P1.stl", "Avalon_Q_vent/P2.stl"]) == "Avalon Q vent", "name of its folder")
+        check(Library.title(ofArchive: "Vent_PETG-9.zip", paths: ["P1.stl", "b/P2.stl"]) == "Vent PETG", "name of its file")
+        check(Library.title(ofArchive: "Vent (2).zip", paths: ["P1.stl"]) == "Vent" && Library.title(ofModel: "P1_port_tile.stl") == "P1 port tile", "readable names")
+        let library = Library(hub: .shared)
+        let before = library.folders.count
+        let files = ["P1_port_tile.stl", "P2_tile_200.stl"].map { name in
+            let url = FileManager.default.temporaryDirectory.appending(path: name)
+            try? Data("solid x\nendsolid x".utf8).write(to: url)
+            return (url: url, name: name)
+        }
+        guard case .success(let saved) = await library.addModels(files, project: "Avalon Q vent"), saved.count == 2 else { return check(false, "save a project") }
+        let place = saved[0].folder!
+        check(library.folders.count == before + 1 && library.opening == place && saved.map(\.name) == ["P1 port tile", "P2 tile 200"], "the project")
+        check(library.progress(of: place) == (0, 2), "nothing of it printed")
+        check(Library(hub: .shared).models == library.models, "models kept")
+        // Again: a folder of its own.
+        if case .success(let again) = await library.addModels(files, project: "Avalon Q vent"), let other = again[0].folder {
+            check(other != place && library.folders.last?.name == "Avalon Q vent 2", "saved again")
+            library.deleteProject(other)
+        }
+        check(library.models.count == 2 && library.folders.count == before + 1, "a project deleted")
+        // The plate of the first part takes its name and folder; a plate of other files does not.
+        let plate = Bundle.main.resourceURL!.appending(path: "prints/Window vent plate.gcode.3mf")
+        library.prepare([saved[0].id])
+        check(await library.addPlate(plate, name: "Untitled") == nil && library.prints.last?.name == "P1 port tile" && library.prints.last?.folder == place, "sliced from the project")
+        check(library.models.first?.sliced == 1 && library.progress(of: place) == (0, 2), "still two to print")
+        library.prepare([])
+        check(await library.addPlate(plate, name: "Cube") == nil && library.prints.last?.name == "Cube" && library.prints.last?.folder == nil, "another plate")
+        if let cube = library.prints.last { library.delete(cube.id) }
+        // The list as version 1.2.0 wrote it.
+        let index = URL.applicationSupportDirectory.appending(path: "PrintDeck/Prints/index.json")
+        if let now = try? Data(contentsOf: index), var old = (try? JSONSerialization.jsonObject(with: now)) as? [String: Any] {
+            old["models"] = nil
+            try? JSONSerialization.data(withJSONObject: old).write(to: index)
+            check(Library(hub: .shared).prints == library.prints && Library(hub: .shared).folders == library.folders, "the lists of 1.2.0")
+            try? now.write(to: index)
+        }
     }
 
     private static func plan(_ check: (Bool, String) -> Void) {

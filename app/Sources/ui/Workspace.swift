@@ -4,6 +4,7 @@ import BambuPrint
 import CoreDesignSystem
 import CoreModel
 import CoreUI
+import Domain
 import FeatureDevice
 import FeatureHome
 import FeaturePrepare
@@ -443,6 +444,9 @@ struct Workspace: View {
                 // iOS: the page lives under the other tabs, where its keys are not its own.
                 visible: shownTab == .prepare
             )
+            .overlay(alignment: .topLeading) {
+                if let opened = shell.opened { SaveOpenedBar(shell: shell, opened: opened).padding(.top, 76).padding(.leading, 12) }
+            }
         case .preview:
             // Drawn only while it shows, as the Android version's back stack
             // keeps Preview's entry only then: what it set up (the File menu's
@@ -466,7 +470,18 @@ struct Workspace: View {
             }
         case .prints:
             if shownTab == .prints {
-                PrintsTab { showTab(.device) }
+                PrintsTab(
+                    onOpenDevice: { showTab(.device) },
+                    plateInUse: { shell.plateInUse },
+                    onPrepare: { files, emptied in
+                        showTab(.prepare)
+                        shell.prepareSaved(files, emptied: emptied)
+                    },
+                    onOpenArchive: { archives in
+                        showTab(.prepare)
+                        shell.openFiles(archives.map { documentReference($0) })
+                    }
+                )
             } else {
                 TabPlaceholder(tab: tab)
             }
@@ -540,6 +555,52 @@ struct Workspace: View {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: "-OrcinusTab"), index + 1 < arguments.count else { return nil }
         return WorkspaceTab.allCases.first { "\($0)" == arguments[index + 1] }
+    }
+}
+
+/// PrintDeck: keeps the files just opened in Prints, from under the 3D view's toolbar.
+private struct SaveOpenedBar: View {
+    let shell: AppShellViewModel
+    let opened: OpenedModels
+    @State private var saved = false
+    @State private var saving = false
+    @State private var problem: String?
+    @Environment(\.orcaTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button {
+                saving = true
+                Task { @MainActor in
+                    problem = await shell.saveOpened()
+                    saving = false
+                    guard problem == nil else { return }
+                    saved = true
+                    try? await Task.sleep(for: .seconds(2))
+                    if shell.opened == opened { shell.dismissOpened() }
+                }
+            } label: {
+                Label(saved ? "Saved" : "Save to Prints", systemImage: saved ? "checkmark" : "square.stack")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.leading, 14)
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+            }
+            .disabled(saved || saving)
+            Button { shell.dismissOpened() } label: {
+                Image(systemName: "xmark").font(.footnote.weight(.semibold)).frame(width: 40, height: 40).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Don’t save")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(theme.colors.accent)
+        .background(Color.black.opacity(0.85), in: Capsule())
+        .id(opened.number)
+        .alert("PrintDeck", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(problem ?? "")
+        }
     }
 }
 
@@ -842,6 +903,7 @@ private struct PlateDialogs: ViewModifier {
             )
             .archivePreviewSheet(
                 preview: shown?.archivePreview,
+                onSave: { await shell.saveArchive($0) },
                 onAnswer: { shell.answerArchive($0) }
             )
             .settingsQuestionDialog(

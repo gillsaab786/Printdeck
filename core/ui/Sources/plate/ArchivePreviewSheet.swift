@@ -16,24 +16,32 @@ import SwiftUI
 /// tree within the window; a swipe down, or a tap beside the dialog, is Cancel.
 public struct ArchivePreviewSheet: ViewModifier {
     let preview: ArchivePreview?
+    /// PrintDeck: keeps files as a project in Prints. The text tells where, or what went wrong.
+    let onSave: @MainActor ([ArchiveEntry]) async -> (saved: Bool, text: String)
     let onAnswer: ([ArchiveEntry]?) -> Void
 
-    public init(preview: ArchivePreview?, onAnswer: @escaping ([ArchiveEntry]?) -> Void) {
+    public init(preview: ArchivePreview?, onSave: @escaping @MainActor ([ArchiveEntry]) async -> (saved: Bool, text: String),
+                onAnswer: @escaping ([ArchiveEntry]?) -> Void) {
         self.preview = preview
+        self.onSave = onSave
         self.onAnswer = onAnswer
     }
 
     public func body(content: Content) -> some View {
         content.orcaSheet(value: preview, onDismissRequest: { onAnswer(nil) }, dialogWidth: archiveDialogWidth) { preview in
-            ArchivePreviewContent(preview: preview, onAnswer: onAnswer)
+            ArchivePreviewContent(preview: preview, onSave: onSave, onAnswer: onAnswer)
         }
     }
 }
 
 extension View {
     /// ArchivePreviewSheet while `preview` is set.
-    public func archivePreviewSheet(preview: ArchivePreview?, onAnswer: @escaping ([ArchiveEntry]?) -> Void) -> some View {
-        modifier(ArchivePreviewSheet(preview: preview, onAnswer: onAnswer))
+    public func archivePreviewSheet(
+        preview: ArchivePreview?,
+        onSave: @escaping @MainActor ([ArchiveEntry]) async -> (saved: Bool, text: String),
+        onAnswer: @escaping ([ArchiveEntry]?) -> Void
+    ) -> some View {
+        modifier(ArchivePreviewSheet(preview: preview, onSave: onSave, onAnswer: onAnswer))
     }
 }
 
@@ -52,14 +60,21 @@ private enum ArchiveItem: Identifiable {
 
 private struct ArchivePreviewContent: View {
     let preview: ArchivePreview
+    let onSave: @MainActor ([ArchiveEntry]) async -> (saved: Bool, text: String)
     let onAnswer: ([ArchiveEntry]?) -> Void
+    @State private var saving = false
+    @State private var told: String?
+    /// What was saved, which is not saved twice.
+    @State private var savedFiles: Set<ArchiveEntry>?
     // remember(preview): the files picked, which another preview starts again.
     @State private var picked: Set<ArchiveEntry>
     @Environment(\.orcaCatalog) private var catalog
     @Environment(\.orcaTheme) private var theme
 
-    init(preview: ArchivePreview, onAnswer: @escaping ([ArchiveEntry]?) -> Void) {
+    init(preview: ArchivePreview, onSave: @escaping @MainActor ([ArchiveEntry]) async -> (saved: Bool, text: String),
+         onAnswer: @escaping ([ArchiveEntry]?) -> Void) {
         self.preview = preview
+        self.onSave = onSave
         self.onAnswer = onAnswer
         _picked = State(initialValue: Set(preview.picked))
     }
@@ -83,6 +98,13 @@ private struct ArchivePreviewContent: View {
                 .padding(.leading, 16)
                 .padding(.trailing, 16)
                 .padding(.bottom, 8)
+            if let told {
+                Text(told)
+                    .foregroundStyle(savedFiles == nil ? colors.text : colors.accent)
+                    .font(theme.typography.body13)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(items) { item in
@@ -112,8 +134,12 @@ private struct ArchivePreviewContent: View {
             HStack(alignment: .center, spacing: 8) {
                 OrcaButton(catalog.translate("All"), onClick: { picked = Set(preview.entries) }, style: .regular)
                 OrcaButton(catalog.translate("None"), onClick: { picked = [] }, style: .regular)
-                HStack(spacing: 0) {
+                HStack(spacing: 8) {
                     Spacer(minLength: 0)
+                    // With none picked, the whole archive.
+                    let wanted = picked.isEmpty ? Set(preview.entries) : picked
+                    let done = savedFiles == wanted
+                    OrcaButton(saving ? "Saving…" : done ? "Saved" : "Save", onClick: { save(wanted) }, style: .regular, enabled: !saving && !done && !wanted.isEmpty)
                     // FileArchiveDialog::on_open_button(): the files in the archive's order.
                     OrcaButton(catalog.translate("Open"), onClick: { onAnswer(preview.entries.filter { picked.contains($0) }) })
                 }
@@ -121,7 +147,21 @@ private struct ArchivePreviewContent: View {
             }
             .padding(16)
         }
-        .onChange(of: preview) { picked = Set(preview.picked) }
+        .onChange(of: preview) {
+            picked = Set(preview.picked)
+            told = nil
+            savedFiles = nil
+        }
+    }
+
+    private func save(_ wanted: Set<ArchiveEntry>) {
+        saving = true
+        Task { @MainActor in
+            let result = await onSave(preview.entries.filter { wanted.contains($0) })
+            told = result.text
+            if result.saved { savedFiles = wanted }
+            saving = false
+        }
     }
 }
 

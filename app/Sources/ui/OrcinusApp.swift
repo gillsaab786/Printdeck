@@ -2,6 +2,7 @@
 // model and the app's root, the workspace with the pages over it. The
 // workspace itself is in Workspace.swift.
 
+import BambuPrint
 import CoreConcurrency
 import CoreDesignSystem
 import CoreModel
@@ -40,6 +41,8 @@ final class AppShellViewModel {
     let imexSliceWarnings: ImexSliceWarnings?
     /// The folder of an OBJ file's MTL files and textures, which its load waits for.
     private let objCompanions: ObjCompanionsPrompt?
+    /// The Edit menu's "Delete all", which Undo takes back.
+    private let emptyPlate: @MainActor () -> Void
     @ObservationIgnored private let viewModelScope = AppScope()
 
     /// The plate, which the shell waits on (the profiles, before the files handed over load).
@@ -77,6 +80,7 @@ final class AppShellViewModel {
         projectBackup: ProjectBackupUseCase,
         defaultPage: AsyncStream<String?>,
         openFiles: OpenFilesUseCase,
+        emptyPlate: @escaping @MainActor () -> Void = {},
         reloadFromDisk: ReloadFromDiskUseCase,
         texturePrompt: TextureImportPrompt,
         primitiveSizePrompt: PrimitiveSizePrompt,
@@ -95,6 +99,7 @@ final class AppShellViewModel {
         self.autoSlice = autoSlice
         self.projectBackup = projectBackup
         self.openFilesUseCase = openFiles
+        self.emptyPlate = emptyPlate
         self.reloadFromDisk = reloadFromDisk
         self.texturePrompt = texturePrompt
         self.primitiveSizePrompt = primitiveSizePrompt
@@ -111,6 +116,14 @@ final class AppShellViewModel {
         }
         viewModelScope.launch { @MainActor [weak self, preview = openFiles.preview] in
             for await next in preview.values() { self?.archivePreview = next }
+        }
+        viewModelScope.launch { @MainActor [weak self, opened = addModelToPlate.opened] in
+            for await next in opened.values() {
+                guard let next else { continue }
+                self?.opened = next
+                // The next print is not one of the saved models'.
+                BambuHub.shared.onPlate([])
+            }
         }
         viewModelScope.launch { @MainActor [weak self, question = primitiveSizePrompt.question] in
             for await next in question.values() { self?.primitiveSize = next }
@@ -151,7 +164,61 @@ final class AppShellViewModel {
     func openFiles(_ documents: [ExternalDocumentReference]) { openFilesUseCase.open(documents) }
 
     /// FileArchiveDialog's Open with the files picked, or Cancel with null.
-    func answerArchive(_ picked: [ArchiveEntry]?) { openFilesUseCase.answer(picked) }
+    func answerArchive(_ picked: [ArchiveEntry]?) {
+        // What is opened of a project just saved is sliced under its names.
+        if let picked { BambuHub.shared.onPlate(picked.compactMap { savedEntries[$0] }) }
+        if picked != nil { opened = nil }
+        savedEntries = [:]
+        openFilesUseCase.answer(picked)
+    }
+
+    // MARK: PrintDeck's Prints
+
+    /// Files opened that can be saved to Prints; null once they are, or were turned down.
+    private(set) var opened: OpenedModels?
+    /// The files of the archive in the preview that were saved, with their models.
+    @ObservationIgnored private var savedEntries: [ArchiveEntry: UUID] = [:]
+
+    func dismissOpened() { opened = nil }
+
+    /// The opened files to Prints. Tells what went wrong, or nil.
+    func saveOpened() async -> String? {
+        guard let files = opened?.files else { return nil }
+        switch await BambuHub.shared.saveModels(files.map { (URL(filePath: $0.path.value), $0.name) }) {
+        case .success(let ids):
+            BambuHub.shared.onPlate(ids)
+            return nil
+        case .failure(let error): return error.localizedDescription
+        }
+    }
+
+    /// The archive's files to Prints as a project.
+    func saveArchive(_ entries: [ArchiveEntry]) async -> (saved: Bool, text: String) {
+        guard let name = archivePreview?.name else { return (false, "The archive is no longer open.") }
+        guard case .success(let unzipped) = await openFilesUseCase.unzip(entries), unzipped.files.count == entries.count else {
+            return (false, "The archive could not be unzipped.")
+        }
+        let files = zip(unzipped.files, entries).map { file, entry in
+            (url: URL(filePath: file.value), name: entry.path.components(separatedBy: "/").last ?? entry.path)
+        }
+        switch await BambuHub.shared.saveProject(files, archive: name, paths: entries.map(\.path)) {
+        case .success(let project):
+            savedEntries = Dictionary(zip(entries, project.ids)) { first, _ in first }
+            return (true, "Saved in Prints as “\(project.name)”")
+        case .failure(let error): return (false, error.localizedDescription)
+        }
+    }
+
+    var plateInUse: Bool { !plateFlow.value.objects.isEmpty }
+
+    /// Puts files of the app's own on the plate, as those of an archive.
+    func prepareSaved(_ files: [URL], emptied: Bool) {
+        opened = nil
+        if emptied { emptyPlate() }
+        let project: (URL) -> Bool = { $0.pathExtension.lowercased() == "3mf" }
+        func paths(_ files: [URL]) -> [ModelPath] { files.map { ModelPath($0.path(percentEncoded: false)) } }
+        addModelToPlate.loadUnzipped(paths(files.filter(project)), paths(files.filter { !project($0) }))
+    }
 
     /// The questions of New Project and Open Project (Plater::close_with_confirm and the presets' check).
     func answerSaveChanges(_ save: Bool?, _ remember: Bool) { projectLifecycle.answerSaveChanges(save, remember: remember) }
@@ -299,6 +366,7 @@ struct OrcinusApp: View {
             projectBackup: container.projectBackup,
             defaultPage: container.defaultPage,
             openFiles: container.openFiles,
+            emptyPlate: { [container] in container.emptyPlate() },
             reloadFromDisk: container.reloadFromDisk,
             texturePrompt: container.texturePrompt,
             primitiveSizePrompt: container.primitiveSizePrompt,

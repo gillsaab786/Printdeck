@@ -58,13 +58,65 @@ final class PhoneLayoutTests: XCTestCase {
         press(save)
         Thread.sleep(forTimeInterval: 6)
         picture("9-saved")
-        press(app.buttons["Prints"].firstMatch)
+        press(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Prints'")).firstMatch)
         picture("a-prints")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Print'")).count > 1, "The plate is in the queue")
         press(app.buttons["Device"].firstMatch)
         picture("b-device")
         press(app.buttons["Settings"].firstMatch)
         picture("c-settings")
+
+        // Each page of the app opened from a page of the settings, and back.
+        func opens(_ row: String, _ name: String) {
+            press(app.buttons[row].firstMatch)
+            Thread.sleep(forTimeInterval: 3)
+            picture(name)
+            XCTAssertEqual(app.state, .runningForeground, "\(row) keeps the app open")
+            XCTAssertFalse(app.buttons[row].firstMatch.isHittable, "\(row) opens a page")
+        }
+        func slicerPage() {
+            press(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Slicer, '")).firstMatch)
+        }
+        slicerPage()
+        picture("d-slicer")
+        opens("Slicer preferences", "e-preferences")
+        app.navigationBars.buttons.firstMatch.tap()
+        opens("Printers and filaments to slice for", "f-printers")
+        app.navigationBars.buttons.firstMatch.tap()
+        opens("Project details", "g-project")
+        press(app.buttons["Settings"].firstMatch)
+        press(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About, '")).firstMatch)
+        opens("About the slicer", "h-about")
+    }
+
+    /// An archive opened with the app: saved as a project, and its first part prepared.
+    @MainActor
+    func testZip() {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchArguments = ["-OrcinusOpen", Fixtures.path("tests/project/Window_vent-9.zip")]
+        app.launch()
+        func picture(_ name: String) {
+            Thread.sleep(forTimeInterval: 1)
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.drawnScreenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        XCTAssertTrue(app.staticTexts["Archive preview"].waitForExistence(timeout: 90))
+        app.buttons["Save"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Saved in Prints as “Window vent PETG”"].waitForExistence(timeout: 20))
+        picture("i-archive-saved")
+        app.staticTexts["Archive preview"].swipeDown(velocity: .fast)
+        Thread.sleep(forTimeInterval: 2)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Prints'")).firstMatch.tap()
+        picture("j-project")
+        app.buttons["Prepare P1 port tile"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 3)
+        if app.buttons["Empty it first"].exists { app.buttons["Empty it first"].tap() }
+        Thread.sleep(forTimeInterval: 6)
+        picture("k-part")
+        XCTAssertEqual(app.state, .runningForeground)
     }
 
     @MainActor

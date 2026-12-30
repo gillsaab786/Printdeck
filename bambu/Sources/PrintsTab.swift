@@ -18,12 +18,30 @@ public struct PrintsTab: View {
     @State private var naming: FolderNaming?
     @State private var folderName = ""
     @State private var planning = false
+    @State private var preparing: [SavedModel]?
+    @State private var deletingModel: SavedModel?
+    @State private var deletingFolder: PrintFolder?
     private let onOpenDevice: () -> Void
+    private let plateInUse: () -> Bool
+    private let onPrepare: ([URL], Bool) -> Void
+    private let onOpenArchive: ([URL]) -> Void
 
-    public init(onOpenDevice: @escaping () -> Void) { self.onOpenDevice = onOpenDevice }
+    /// - plateInUse: whether models stand on the plate.
+    /// - onPrepare: puts files of the app on the plate, with the flag on an emptied one.
+    /// - onOpenArchive: shows what is in a ZIP archive.
+    public init(onOpenDevice: @escaping () -> Void, plateInUse: @escaping () -> Bool = { false },
+                onPrepare: @escaping ([URL], Bool) -> Void = { _, _ in }, onOpenArchive: @escaping ([URL]) -> Void = { _ in }) {
+        self.onOpenDevice = onOpenDevice
+        self.plateInUse = plateInUse
+        self.onPrepare = onPrepare
+        self.onOpenArchive = onOpenArchive
+    }
 
     /// What a name typed in is for.
-    private enum FolderNaming { case new(print: UUID?), rename(UUID) }
+    private enum FolderNaming { case new(print: UUID?), newFor(model: UUID), rename(UUID), renameModel(UUID) }
+
+    private var models: [SavedModel] { library.models.filter { folder == nil || $0.folder == folder } }
+    private var nothing: Bool { library.prints.isEmpty && library.folders.isEmpty && library.models.isEmpty }
 
     private var remaining: [SavedPrint] { library.remaining.filter { folder == nil || $0.folder == folder } }
     private var printed: [SavedPrint] { library.printed.filter { folder == nil || $0.folder == folder } }
@@ -36,27 +54,51 @@ public struct PrintsTab: View {
                     Section { RunCard(library: library, run: run, status: connection.status, onOpenDevice: onOpenDevice) }
                         .listRowBackground(PrintLANTheme.surface)
                 }
-                if !library.prints.isEmpty || !library.folders.isEmpty {
+                if !nothing {
                     folderChips
                     folderSection
                 }
                 remainingSection
+                if !models.isEmpty { modelSection }
                 if !printed.isEmpty { printedSection }
             }
             .printDeckPage()
-            .overlay { if library.prints.isEmpty, library.folders.isEmpty { empty } }
+            .overlay { if nothing { empty } }
             .safeAreaInset(edge: .bottom) { if library.run == nil, !remaining.isEmpty { startBar } }
             .navigationTitle("Prints")
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { importing = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("Add a sliced file")
+                        .accessibilityLabel("Add files")
                 }
             }
         }
         .environment(\.printLANAccent, accent)
         .tint(accent.tint)
+        .onAppear {
+            if let opening = library.opening { folder = opening }
+            library.opening = nil
+        }
+        .confirmationDialog("The plate in Prepare isn’t empty", isPresented: Binding(
+            get: { preparing != nil }, set: { if !$0 { preparing = nil } }
+        ), titleVisibility: .visible, presenting: preparing) { models in
+            Button("Empty it first") { prepare(models, emptied: true) }
+            Button("Add to what’s there") { prepare(models, emptied: false) }
+        } message: { _ in
+            Text("Emptying can be undone in Prepare.")
+        }
+        .confirmationDialog("Delete \(deletingModel?.name ?? "this model")?", isPresented: Binding(
+            get: { deletingModel != nil }, set: { if !$0 { deletingModel = nil } }
+        ), titleVisibility: .visible, presenting: deletingModel) { model in
+            Button("Delete", role: .destructive) { library.delete(model: model.id) }
+        }
+        .confirmationDialog("Delete \(deletingFolder?.name ?? "this folder")?", isPresented: Binding(
+            get: { deletingFolder != nil }, set: { if !$0 { deletingFolder = nil } }
+        ), titleVisibility: .visible, presenting: deletingFolder) { item in
+            Button("Delete the folder and everything in it", role: .destructive) { delete(item, all: true) }
+            Button("Delete the folder, keep what’s in it") { delete(item, all: false) }
+        }
         .confirmationDialog("Is the plate empty?", isPresented: Binding(
             get: { starting != nil }, set: { if !$0 { starting = nil } }
         ), titleVisibility: .visible, presenting: starting) { ids in
@@ -86,7 +128,7 @@ public struct PrintsTab: View {
         }
         // Its own view: two alerts on one view would hide each other.
         .background {
-            Color.clear.alert(isRenaming ? "Rename folder" : "New folder", isPresented: Binding(
+            Color.clear.alert(namingTitle, isPresented: Binding(
                 get: { naming != nil }, set: { if !$0 { naming = nil } }
             ), presenting: naming) { naming in
                 TextField("Name", text: $folderName)
@@ -94,15 +136,9 @@ public struct PrintsTab: View {
                 Button("Save") { name(naming) }
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "3mf") ?? .data], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let files) = result else { return }
-            Task {
-                for file in files {
-                    if let problem = await library.add(file, name: file.lastPathComponent, folder: folder) {
-                        library.problem = "\(file.lastPathComponent): \(problem)"
-                    }
-                }
-            }
+            Task { await take(files) }
         }
         .background {
             Color.clear.alert("PrintDeck", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
@@ -117,17 +153,130 @@ public struct PrintsTab: View {
         ContentUnavailableView {
             Label("No saved prints", systemImage: "tray")
         } description: {
-            Text("Slice a model, then tap Save to Prints in Preview. You can also add a sliced file with +.")
+            Text("Slice a model, then tap Save to Prints in Preview. You can also add models, a zip or a sliced file with +.")
         }
+    }
+
+    /// Sliced files join the prints, models the ones to slice, and an archive shows what is in it.
+    private func take(_ files: [URL]) async {
+        var models: [(url: URL, name: String)] = []
+        for file in files {
+            let name = file.lastPathComponent
+            let type = file.pathExtension.lowercased()
+            if name.lowercased().hasSuffix(".gcode.3mf") {
+                if let problem = await library.add(file, name: name, folder: folder) { library.problem = "\(name): \(problem)" }
+            } else if type == "3mf" {
+                // With its G-code it is a sliced plate, without it a project to slice.
+                if await library.add(file, name: name, folder: folder) != nil { models.append((file, name)) }
+            } else if PrintLibrary.modelTypes.contains(type) {
+                models.append((file, name))
+            } else if type != "zip" {
+                library.problem = "\(name) is neither a model nor a sliced plate."
+            }
+        }
+        if !models.isEmpty, case .failure(let error) = await library.addModels(models, folder: folder) {
+            library.problem = error.localizedDescription
+        }
+        let archives = files.filter { $0.pathExtension.lowercased() == "zip" }
+        if !archives.isEmpty { onOpenArchive(archives) }
+    }
+
+    // MARK: To slice
+
+    private var modelSection: some View {
+        Section {
+            ForEach(models) { model in
+                HStack(spacing: 10) {
+                    Image(systemName: "cube.transparent")
+                        .font(.title3)
+                        .foregroundStyle(accent.fill)
+                        .frame(width: 44, height: 44)
+                        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.name).font(.body.weight(.medium)).lineLimit(2)
+                        HStack(spacing: 6) {
+                            if model.sliced > 0 { StateChip(text: "Sliced", color: .green) }
+                            Text(facts(model)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button("Prepare") { ask([model]) }
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.borderless)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 34)
+                        .background(accent.fill.opacity(0.18), in: Capsule())
+                        .accessibilityLabel("Prepare \(model.name)")
+                    SwiftUI.Menu { menu(model) } label: {
+                        Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 28, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("More for \(model.name)")
+                }
+                .contextMenu { menu(model) }
+                .swipeActions { Button("Delete", role: .destructive) { deletingModel = model } }
+            }
+        } header: {
+            Text("Models · \(models.count)")
+        } footer: {
+            Text("Prepare puts a model on the plate. Once it’s sliced, Save to Prints keeps its name and folder.")
+        }
+        .listRowBackground(PrintLANTheme.surface)
+    }
+
+    private func facts(_ model: SavedModel) -> String {
+        [folder == nil ? library.folders.first { $0.id == model.folder }?.name : nil, model.kind,
+         ByteCountFormatter.string(fromByteCount: Int64(model.bytes), countStyle: .file)]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func menu(_ model: SavedModel) -> some View {
+        Button { ask([model]) } label: { Label("Prepare", systemImage: "cube") }
+        SwiftUI.Menu {
+            ForEach(library.folders) { item in
+                Button { library.put(model: model.id, in: item.id) } label: {
+                    if model.folder == item.id { Label(item.name, systemImage: "checkmark") } else { Text(item.name) }
+                }
+            }
+            if model.folder != nil { Button("No folder") { library.put(model: model.id, in: nil) } }
+            Button { ask(.newFor(model: model.id)) } label: { Label("New folder", systemImage: "folder.badge.plus") }
+        } label: { Label("Folder", systemImage: "folder") }
+        Button { ask(.renameModel(model.id), model.name) } label: { Label("Rename", systemImage: "pencil") }
+        ShareLink(item: PrintLibrary.file(model)) { Label("Share file", systemImage: "square.and.arrow.up") }
+        Button(role: .destructive) { deletingModel = model } label: { Label("Delete", systemImage: "trash") }
+    }
+
+    private func ask(_ models: [SavedModel]) {
+        if plateInUse() { preparing = models } else { prepare(models, emptied: false) }
+    }
+
+    private func prepare(_ models: [SavedModel], emptied: Bool) {
+        library.prepare(models.map(\.id), adding: !emptied && plateInUse())
+        onPrepare(models.map { PrintLibrary.file($0) }, emptied)
     }
 
     // MARK: Folders
 
-    private var isRenaming: Bool { if case .rename = naming { true } else { false } }
+    private var namingTitle: String {
+        switch naming {
+        case .rename: "Rename folder"
+        case .renameModel: "Rename"
+        default: "New folder"
+        }
+    }
+
+    private func delete(_ item: PrintFolder, all: Bool) {
+        if folder == item.id { folder = nil }
+        if all { library.deleteProject(item.id) } else { library.deleteFolder(item.id) }
+    }
 
     private func name(_ naming: FolderNaming) {
         switch naming {
         case .rename(let id): library.renameFolder(id, to: folderName)
+        case .renameModel(let id): library.rename(model: id, to: folderName)
+        case .newFor(let model): if let id = library.addFolder(folderName) { library.put(model: model, in: id) }
         case .new(let print):
             guard let id = library.addFolder(folderName) else { return }
             if let print { library.put(print, in: id) } else { folder = id }
@@ -184,6 +333,11 @@ public struct PrintsTab: View {
                 }
                 .listRowBackground(PrintLANTheme.surface)
             }
+            let unsliced = models.filter { $0.sliced == 0 }
+            if folder != nil, unsliced.count > 1 {
+                Button { ask(unsliced) } label: { Label("Prepare all \(unsliced.count) together", systemImage: "cube") }
+                    .listRowBackground(PrintLANTheme.surface)
+            }
             if !remaining.isEmpty {
                 PlannerRow(library: library, status: connection.status, prints: remaining) { planning = true }
                     .listRowBackground(PrintLANTheme.surface)
@@ -194,10 +348,7 @@ public struct PrintsTab: View {
     @ViewBuilder
     private func folderMenu(_ item: PrintFolder) -> some View {
         Button { ask(.rename(item.id), item.name) } label: { Label("Rename folder", systemImage: "pencil") }
-        Button(role: .destructive) {
-            if folder == item.id { folder = nil }
-            library.deleteFolder(item.id)
-        } label: { Label("Delete folder, keep its prints", systemImage: "trash") }
+        Button(role: .destructive) { deletingFolder = item } label: { Label("Delete folder", systemImage: "trash") }
     }
 
     // MARK: To print

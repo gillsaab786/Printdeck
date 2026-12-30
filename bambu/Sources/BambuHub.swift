@@ -238,7 +238,22 @@ public final class BambuHub: ObservableObject {
     }
 
     /// Keeps a sliced plate for the queue. Tells what went wrong, or nil.
-    public func savePrint(_ file: URL, name: String) async -> String? { await library.add(file, name: name) }
+    public func savePrint(_ file: URL, name: String) async -> String? { await library.addPlate(file, name: name) }
+
+    /// Keeps the models of an archive as a project of its name. The ids in the files' order and the project's name.
+    public func saveProject(_ files: [(url: URL, name: String)], archive: String, paths: [String]) async -> Result<(ids: [UUID], name: String), Error> {
+        await library.addModels(files, project: PrintLibrary.title(ofArchive: archive, paths: paths)).map { models in
+            (models.map(\.id), library.folders.first { $0.id == models.first?.folder }?.name ?? "Prints")
+        }
+    }
+
+    /// Keeps models that were opened: one by itself, several as a project of the first one's name.
+    public func saveModels(_ files: [(url: URL, name: String)]) async -> Result<[UUID], Error> {
+        await library.addModels(files, project: files.count > 1 ? PrintLibrary.title(ofModel: files[0].name) : nil).map { $0.map(\.id) }
+    }
+
+    /// The saved models now on the plate; none for files that were not saved.
+    public func onPlate(_ ids: [UUID]) { library.prepare(ids) }
 
     func prepare(_ job: PrinterJob) {
         // Match the plate's filaments to the AMS slots by material, then by colour.

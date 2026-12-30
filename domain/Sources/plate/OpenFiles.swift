@@ -39,6 +39,15 @@ public final class OpenFilesUseCase: Sendable {
     /// The archive whose files FileArchiveDialog offers now; null while none is open.
     public let preview: StateFlow<ArchivePreview?>
 
+    /// PrintDeck: the archive of the preview.
+    private let archiveState = StateFlow<ExternalDocumentReference?>(nil)
+
+    /// PrintDeck: the files of the archive in the preview, unzipped into app storage, or what went wrong.
+    public func unzip(_ entries: [ArchiveEntry]) async -> ArchiveExtraction? {
+        guard let archive = archiveState.value else { return nil }
+        return await archives.extract(archive: archive, entries: entries)
+    }
+
     private let reply = PromptSlot<[ArchiveEntry]>()
 
     /// One batch of files at a time, as the desktop app's modal dialogs take them.
@@ -153,10 +162,12 @@ public final class OpenFilesUseCase: Sendable {
         }
         // FileArchiveDialog: only the files the desktop app loads from an archive are offered.
         let offered = entries.filter { $0.path.wholeMatch(of: Self.archiveFiles) != nil }
+        archiveState.update { $0 = archive }
         let picked = await reply.ask {
             previewState.update { $0 = ArchivePreview(name: archiveName, entries: offered, picked: offered.count == 1 ? offered : []) }
         }
         previewState.update { $0 = nil }
+        archiveState.update { $0 = nil }
         guard let picked, !picked.isEmpty else { return }
         switch await archives.extract(archive: archive, entries: picked) {
         case .failure(let unzipped):

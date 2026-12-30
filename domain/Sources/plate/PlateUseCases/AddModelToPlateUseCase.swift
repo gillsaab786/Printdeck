@@ -5,6 +5,18 @@ import CoreModel
 import SlicingAPI
 import StorageAPI
 
+/// PrintDeck: model files opened by the user, as they are in app storage, which can be saved to Prints.
+public struct OpenedModels: Hashable, Sendable {
+    public struct File: Hashable, Sendable {
+        public let name: String
+        public let path: ModelPath
+    }
+
+    /// Tells two openings of the same files apart.
+    public let number: Int
+    public let files: [File]
+}
+
 /// Plater::priv::load_files() for a document the user picked: the file is
 /// copied into app storage, and OrcaSlicer loads its objects, of any type the
 /// desktop app imports, and places them beside the objects on the plate. The
@@ -26,6 +38,15 @@ import StorageAPI
 /// 3MF file opens as a single one does, then the other 3MF files load as
 /// geometry, and the other files together.
 public final class AddModelToPlateUseCase: Sendable {
+    private let openedState = StateFlow<OpenedModels?>(nil)
+    /// PrintDeck: the files opened last; null before.
+    public var opened: StateFlow<OpenedModels?> { openedState }
+
+    private func tellOpened(_ models: [ImportedModelFile]) {
+        let files = models.map { OpenedModels.File(name: $0.displayName, path: $0.path) }
+        openedState.update { $0 = OpenedModels(number: ($0?.number ?? 0) + 1, files: files) }
+    }
+
     private let importModel: ImportModelUseCase
     private let inspector: any PlateInspector
     private let sceneFiles: any SceneFiles
@@ -110,6 +131,7 @@ public final class AddModelToPlateUseCase: Sendable {
                     picked.append((reference, success.model))
                 }
             }
+            self.tellOpened(picked.map { $0.1 })
             for (reference, model) in picked { await self.objCompanions?.complete(model.path, model.displayName, reference) }
             if Task.isCancelled { return }
             let projects = picked.filter { _, model in model.path.value.lowercased().hasSuffix(".3mf") }
@@ -210,6 +232,7 @@ public final class AddModelToPlateUseCase: Sendable {
                     self.repository.update { $0.importing = false }
                     await loadGcode.load(reference, imported.model)
                 } else {
+                    self.tellOpened([imported.model])
                     await self.loadProject(imported.model.path, ImportBatch(document: reference, displayName: imported.model.displayName))
                 }
             }

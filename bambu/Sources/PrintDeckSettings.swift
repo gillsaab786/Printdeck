@@ -28,6 +28,8 @@ public struct PrintDeckSettings: View {
     @State private var found: PrinterBackup?
     @State private var notice: String?
     @State private var showDemo = false
+    @State private var showLicences = false
+    @State private var page: Page?
 
     public init(onOpenSlicerPreferences: @escaping () -> Void, onOpenPrinterSetup: @escaping () -> Void,
                 onOpenProject: @escaping () -> Void, onOpenAbout: @escaping () -> Void) {
@@ -41,80 +43,50 @@ public struct PrintDeckSettings: View {
         (try? JSONDecoder().decode([SavedPrinter].self, from: savedPrinters)) ?? []
     }
 
-    public var body: some View {
-        NavigationStack {
-            Form {
-                printerSection
-                Section {
-                    PrintKeepAliveSwitch(keepAlive: hub.keepAlive)
-                }
-                .listRowBackground(PrintLANTheme.surface)
-                Section {
-                    page("Alerts & background", "Dynamic Island, notifications, widget") {
-                        notificationSection
-                        Section {
-                            LabeledContent("Widget", value: PrintShare.way)
-                        } header: {
-                            Text("Home Screen")
-                        } footer: {
-                            Text("Hold your Home Screen, tap Edit, then Add Widget, and look for PrintDeck. It shows the time left and the next print.")
-                        }
-                        Section {
-                            PrintKeepAliveOptions(keepAlive: hub.keepAlive)
-                        } header: {
-                            Text("Background")
-                        } footer: {
-                            Text("Keeps progress, pauses and the finish time up to date while you use other apps. It runs only during a print. The time left counts down either way.")
-                        }
-                    }
-                    page("Print defaults", "Levelling, calibration, timelapse") {
-                        Section {
-                            PrintStartOptionsFields(options: $printDefaults)
-                        } footer: {
-                            Text("Used for every new print. You can still change them for a single one on the Device tab.")
-                        }
-                    }
-                    page("Appearance", "Colour, glass") {
-                        Section("Colour") {
-                            ForEach(PrintLANAccent.allCases) { choice in
-                                Button { accent = choice } label: { AccentRow(choice: choice, chosen: accent == choice) }
-                                    .buttonStyle(.plain)
-                            }
-                        }
-                        Section {
-                            PrintGlassSlider()
-                        } footer: {
-                            Text("For the tab bar and the Live Activity.")
-                        }
-                    }
-                    page("Backup & data", "Save or restore printers, settings and presets") { backupSection }
-                    page("Slicer", "Preferences, printers and filaments, project") {
-                        Section {
-                            link("Slicer preferences", onOpenSlicerPreferences)
-                            link("Printers and filaments to slice for", onOpenPrinterSetup)
-                            link("Project details", onOpenProject)
-                        }
-                    }
-                    page("About", "Version, licences, demo") {
-                        Section {
-                            LabeledContent("Version", value: Self.version)
-                            link("About the slicer", onOpenAbout)
-                            NavigationLink("Licences") { PrinterLicences() }
-                            Button("Printer demo") { showDemo = true }
-                        }
-                    }
-                }
-                .listRowBackground(PrintLANTheme.surface)
+    /// The app's own pages lie on a navigation stack around the tabs, which takes a page pushed
+    /// here for one of its own: it then lies over every tab, and the next page of the app ends the
+    /// app. So these pages are drawn in place.
+    enum Page: String, CaseIterable {
+        case alerts = "Alerts & background"
+        case defaults = "Print defaults"
+        case appearance = "Appearance"
+        case backup = "Backup & data"
+        case slicer = "Slicer"
+        case about = "About"
+
+        var about: String {
+            switch self {
+            case .alerts: "Dynamic Island, notifications, widget"
+            case .defaults: "Levelling, calibration, timelapse"
+            case .appearance: "Colour, glass"
+            case .backup: "Save or restore printers, settings and presets"
+            case .slicer: "Preferences, printers and filaments, project"
+            case .about: "Version, licences, demo"
             }
-            .printDeckPage()
-            .navigationTitle("Settings")
-            .toolbarTitleDisplayMode(.inlineLarge)
         }
+    }
+
+    public var body: some View {
+        ZStack {
+            if let page {
+                subpage(page).transition(.move(edge: .trailing))
+            } else {
+                root.transition(.move(edge: .leading))
+            }
+        }
+        .animation(.snappy(duration: 0.28), value: page)
         .onChange(of: accent, initial: true) { _, chosen in
             UserDefaults.standard.set(chosen.hex, forKey: PrintLANAccent.hexKey)
         }
         .environment(\.printLANAccent, accent)
         .tint(accent.tint)
+        .sheet(isPresented: $showLicences) {
+            NavigationStack {
+                PrinterLicences()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showLicences = false } } }
+            }
+            .tint(accent.tint)
+        }
         .sheet(item: $editing) { entry in
             PrinterEditor(entry: entry) { saved in
                 hub.save(saved)
@@ -156,6 +128,97 @@ public struct PrintDeckSettings: View {
             }
         }
         .fullScreenCover(isPresented: $showDemo) { PrinterDemoView() }
+    }
+
+    private var root: some View {
+        NavigationStack {
+            Form {
+                printerSection
+                Section {
+                    PrintKeepAliveSwitch(keepAlive: hub.keepAlive)
+                }
+                .listRowBackground(PrintLANTheme.surface)
+                Section { ForEach(Page.allCases, id: \.self) { row($0) } }
+                    .listRowBackground(PrintLANTheme.surface)
+            }
+            .printDeckPage()
+            .navigationTitle("Settings")
+            .toolbarTitleDisplayMode(.inlineLarge)
+        }
+    }
+
+    private func subpage(_ page: Page) -> some View {
+        NavigationStack {
+            Form { contents(page).listRowBackground(PrintLANTheme.surface) }
+                .printDeckPage()
+                .navigationTitle(page.rawValue)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { self.page = nil } label: { Image(systemName: "chevron.left").fontWeight(.semibold) }
+                            .accessibilityLabel("Back")
+                    }
+                }
+        }
+        // The swipe from the edge that goes back everywhere else.
+        .simultaneousGesture(DragGesture(minimumDistance: 25).onEnded { drag in
+            if drag.startLocation.x < 28, drag.translation.width > 70 { self.page = nil }
+        })
+    }
+
+    @ViewBuilder
+    private func contents(_ page: Page) -> some View {
+        switch page {
+        case .alerts:
+            notificationSection
+            Section {
+                LabeledContent("Widget", value: PrintShare.way)
+            } header: {
+                Text("Home Screen")
+            } footer: {
+                Text("Hold your Home Screen, tap Edit, then Add Widget, and look for PrintDeck. It shows the time left and the next print.")
+            }
+            Section {
+                PrintKeepAliveOptions(keepAlive: hub.keepAlive)
+            } header: {
+                Text("Background")
+            } footer: {
+                Text("Keeps progress, pauses and the finish time up to date while you use other apps. It runs only during a print. The time left counts down either way.")
+            }
+        case .defaults:
+            Section {
+                PrintStartOptionsFields(options: $printDefaults)
+            } footer: {
+                Text("Used for every new print. You can still change them for a single one on the Device tab.")
+            }
+        case .appearance:
+            Section("Colour") {
+                ForEach(PrintLANAccent.allCases) { choice in
+                    Button { accent = choice } label: { AccentRow(choice: choice, chosen: accent == choice) }
+                        .buttonStyle(.plain)
+                }
+            }
+            Section {
+                PrintGlassSlider()
+            } footer: {
+                Text("For the tab bar and the Live Activity.")
+            }
+        case .backup:
+            backupSection
+        case .slicer:
+            Section {
+                link("Slicer preferences", onOpenSlicerPreferences)
+                link("Printers and filaments to slice for", onOpenPrinterSetup)
+                link("Project details", onOpenProject)
+            }
+        case .about:
+            Section {
+                LabeledContent("Version", value: Self.version)
+                link("About the slicer", onOpenAbout)
+                link("Licences") { showLicences = true }
+                Button("Printer demo") { showDemo = true }
+            }
+        }
     }
 
     // MARK: Printers
@@ -268,17 +331,17 @@ public struct PrintDeckSettings: View {
     // MARK: Pieces
 
     /// A row with what its page holds under its name, as Now Feed+'s settings have.
-    private func page<Content: View>(_ title: String, _ about: String, @ViewBuilder content: @escaping () -> Content) -> some View {
-        NavigationLink {
-            Form { content().listRowBackground(PrintLANTheme.surface) }
-                .printDeckPage()
-                .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text(about).font(.footnote).foregroundStyle(.secondary)
+    private func row(_ page: Page) -> some View {
+        Button { self.page = page } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(page.rawValue).foregroundStyle(.white)
+                    Text(page.about).font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
+            .contentShape(Rectangle())
         }
     }
 

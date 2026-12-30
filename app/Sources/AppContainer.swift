@@ -1154,6 +1154,9 @@ final class AppContainer: AboutViewModelFactory {
         documentAccess.reference(to: url)
     }
 
+    /// The Edit menu's "Delete all".
+    func emptyPlate() { plateObjects.deleteAll() }
+
     /// The container for the closures its members are made with, which reach
     /// it once it is made, as Kotlin's lambdas reach `this`.
     private let this = WeakReference<AppContainer>()
