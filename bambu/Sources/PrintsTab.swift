@@ -311,7 +311,7 @@ public struct PrintsTab: View {
         } header: {
             Text("Models · \(models.count)")
         } footer: {
-            Text((settings.map { "Times are for one of each, printed by itself with \(PrintSettings.short($0.process)). " } ?? "")
+            Text((settings.map { "Times are for one of each, printed by itself with \(PrintSettings.short($0.process)). Parts sliced together take less. " } ?? "")
                 + "Slice opens Preview, where you send it to the printer or save it. To change settings first, tap ••• and Open in Prepare.")
         }
         .listRowBackground(PrintLANTheme.surface)
@@ -359,7 +359,7 @@ public struct PrintsTab: View {
                 VStack(spacing: 1) {
                     Label(title, systemImage: "square.3.layers.3d").lineLimit(1)
                     if let total, total.known == models.count {
-                        Text("About \(PrintTime.text(total.minutes)) · \(ModelEstimate.weight(total.grams))").font(.caption.weight(.semibold)).opacity(0.75)
+                        Text("\(models.count == 1 ? "About" : "Up to") \(PrintTime.text(total.minutes)) · \(ModelEstimate.weight(total.grams))").font(.caption.weight(.semibold)).opacity(0.75)
                     }
                 }
                 .accessibilityElement(children: .ignore)

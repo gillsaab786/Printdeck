@@ -31,13 +31,11 @@ final class PhoneLayoutTests: XCTestCase {
         press(app.buttons["Add a 20 mm test cube"])
         Thread.sleep(forTimeInterval: 3)
         picture("2-prepare")
+        // Its place is now and then told as the whole screen: tapped where one sees it.
         let expand = app.buttons["Expand sidebar"].firstMatch
-        let place = "\(expand.frame) of \(app.buttons.matching(identifier: "Expand sidebar").count), hittable \(expand.isHittable)"
-        press(expand)
-        if !app.buttons["Recipe"].waitForExistence(timeout: 5) {
-            XCTFail("The sidebar did not open: \(place)")
-            expand.tap()
-        }
+        XCTAssertTrue(expand.waitForExistence(timeout: 10))
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 32, dy: 94)).tap()
+        XCTAssertTrue(app.buttons["Recipe"].waitForExistence(timeout: 10), "The sidebar opens: \(expand.frame)")
         picture("3-print-settings")
         press(app.buttons["Recipe"].firstMatch)
         let field = app.alerts.textFields.firstMatch
