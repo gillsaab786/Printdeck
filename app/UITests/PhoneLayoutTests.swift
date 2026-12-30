@@ -29,7 +29,13 @@ final class PhoneLayoutTests: XCTestCase {
         press(app.buttons["Add a 20 mm test cube"])
         Thread.sleep(forTimeInterval: 3)
         picture("2-prepare")
-        press(app.buttons["Expand sidebar"].firstMatch)
+        let expand = app.buttons["Expand sidebar"].firstMatch
+        let place = "\(expand.frame) of \(app.buttons.matching(identifier: "Expand sidebar").count), hittable \(expand.isHittable)"
+        press(expand)
+        if !app.buttons["Recipe"].waitForExistence(timeout: 5) {
+            XCTFail("The sidebar did not open: \(place)")
+            expand.tap()
+        }
         picture("3-print-settings")
         press(app.buttons["Recipe"].firstMatch)
         let field = app.alerts.textFields.firstMatch
@@ -112,11 +118,10 @@ final class PhoneLayoutTests: XCTestCase {
         if !title.exists { picture("i-no-archive") }
         XCTAssertTrue(title.exists)
         app.buttons["Save"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Saved in Prints as “Window vent PETG”"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Saved in Prints as “Window vent PETG”'")).firstMatch.waitForExistence(timeout: 20))
         picture("i-archive-saved")
-        app.staticTexts["Archive preview"].swipeDown(velocity: .fast)
-        Thread.sleep(forTimeInterval: 2)
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Prints'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Saved in Prints'")).firstMatch.tap()
+        Thread.sleep(forTimeInterval: 3)
         picture("j-project")
         // Two parts together, sliced as they are.
         app.buttons["Select P1 port tile"].firstMatch.tap()

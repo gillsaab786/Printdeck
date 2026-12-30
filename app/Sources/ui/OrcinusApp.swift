@@ -345,7 +345,7 @@ struct OrcinusApp: View {
     let onDocumentsTaken: () -> Void
     @State private var shell: AppShellViewModel
     @State private var backStack: [AppPage] = []
-    @State private var pagesLeaving = false
+    @State private var showsPages = false
     @Environment(\.keyboardShortcuts) private var shortcuts
     // The Setup Wizard's "Create" (user_guide_create_printer): CreatePrinterPresetDialog
     // of the sidebar opens once the wizard has closed.
@@ -424,25 +424,29 @@ struct OrcinusApp: View {
                 onCreatePrinterTaken: { createPrinterPending = false }
             )
             .accessibilityHidden(covered)
-            NavigationStack(path: $backStack) {
-                Color.clear
-                    .containerBackground(.clear, for: .navigation)
-                    .toolbar(.hidden, for: .navigationBar)
-                    .navigationDestination(for: AppPage.self) { page in
-                        destination(page)
+            // Only there while it has a page, and until the last one has slid away.
+            Group {
+                if covered || showsPages {
+                    NavigationStack(path: $backStack) {
+                        Color.clear
+                            .containerBackground(.clear, for: .navigation)
+                            .toolbar(.hidden, for: .navigationBar)
+                            .navigationDestination(for: AppPage.self) { page in
+                                destination(page)
+                            }
                     }
+                    .allowsHitTesting(covered)
+                    .accessibilityHidden(!covered)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .identity))
+                }
             }
-            .opacity(covered || pagesLeaving ? 1 : 0)
-            .allowsHitTesting(covered)
-            .accessibilityHidden(!covered)
+            .animation(.snappy(duration: 0.3), value: covered)
         }
-        .onChange(of: covered) {
-            // The last page slides away before its stack goes.
-            guard !covered else { return pagesLeaving = false }
-            pagesLeaving = true
+        .onChange(of: covered, initial: true) {
+            guard !covered else { return showsPages = true }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(500))
-                pagesLeaving = false
+                if backStack.isEmpty { showsPages = false }
             }
         }
         // GUI_App::config_wizard_startup(): the Setup Wizard opens while no printer is set up.

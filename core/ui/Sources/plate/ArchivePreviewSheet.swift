@@ -18,18 +18,22 @@ public struct ArchivePreviewSheet: ViewModifier {
     let preview: ArchivePreview?
     /// PrintDeck: keeps files as a project in Prints. The text tells where, or what went wrong.
     let onSave: @MainActor ([ArchiveEntry]) async -> (saved: Bool, text: String)
+    /// PrintDeck: closes the preview and shows the project saved.
+    let onShowSaved: @MainActor () -> Void
     let onAnswer: ([ArchiveEntry]?) -> Void
 
     public init(preview: ArchivePreview?, onSave: @escaping @MainActor ([ArchiveEntry]) async -> (saved: Bool, text: String),
+                onShowSaved: @escaping @MainActor () -> Void,
                 onAnswer: @escaping ([ArchiveEntry]?) -> Void) {
         self.preview = preview
         self.onSave = onSave
+        self.onShowSaved = onShowSaved
         self.onAnswer = onAnswer
     }
 
     public func body(content: Content) -> some View {
         content.orcaSheet(value: preview, onDismissRequest: { onAnswer(nil) }, dialogWidth: archiveDialogWidth) { preview in
-            ArchivePreviewContent(preview: preview, onSave: onSave, onAnswer: onAnswer)
+            ArchivePreviewContent(preview: preview, onSave: onSave, onShowSaved: onShowSaved, onAnswer: onAnswer)
         }
     }
 }
@@ -39,9 +43,10 @@ extension View {
     public func archivePreviewSheet(
         preview: ArchivePreview?,
         onSave: @escaping @MainActor ([ArchiveEntry]) async -> (saved: Bool, text: String),
+                onShowSaved: @escaping @MainActor () -> Void,
         onAnswer: @escaping ([ArchiveEntry]?) -> Void
     ) -> some View {
-        modifier(ArchivePreviewSheet(preview: preview, onSave: onSave, onAnswer: onAnswer))
+        modifier(ArchivePreviewSheet(preview: preview, onSave: onSave, onShowSaved: onShowSaved, onAnswer: onAnswer))
     }
 }
 
@@ -61,6 +66,8 @@ private enum ArchiveItem: Identifiable {
 private struct ArchivePreviewContent: View {
     let preview: ArchivePreview
     let onSave: @MainActor ([ArchiveEntry]) async -> (saved: Bool, text: String)
+    /// PrintDeck: closes the preview and shows the project saved.
+    let onShowSaved: @MainActor () -> Void
     let onAnswer: ([ArchiveEntry]?) -> Void
     @State private var saving = false
     @State private var told: String?
@@ -72,9 +79,11 @@ private struct ArchivePreviewContent: View {
     @Environment(\.orcaTheme) private var theme
 
     init(preview: ArchivePreview, onSave: @escaping @MainActor ([ArchiveEntry]) async -> (saved: Bool, text: String),
+                onShowSaved: @escaping @MainActor () -> Void,
          onAnswer: @escaping ([ArchiveEntry]?) -> Void) {
         self.preview = preview
         self.onSave = onSave
+        self.onShowSaved = onShowSaved
         self.onAnswer = onAnswer
         _picked = State(initialValue: Set(preview.picked))
     }
@@ -99,7 +108,10 @@ private struct ArchivePreviewContent: View {
                 .padding(.trailing, 16)
                 .padding(.bottom, 8)
             if let told {
-                Text(told)
+                Button { if savedFiles != nil { onShowSaved() } } label: {
+                    Text(told) + Text(savedFiles == nil ? "" : "  ›")
+                }
+                    .buttonStyle(.plain)
                     .foregroundStyle(savedFiles == nil ? colors.text : colors.accent)
                     .font(theme.typography.body13)
                     .padding(.horizontal, 16)

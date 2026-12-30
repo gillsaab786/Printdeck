@@ -224,7 +224,8 @@ struct Workspace: View {
             onPickObjFolder: { folder in
                 objFolderPicking = true
                 objFolderPicker.launch(folder: folder)
-            }
+            },
+            onShowPrints: { showTab(.prints) }
         ))
         // On a view of their own: a file importer above the tabs would keep
         // the importers of the pages inside from showing.
@@ -681,6 +682,8 @@ private struct PlateDialogs: ViewModifier {
     let onPickReloadFile: () -> Void
     /// The picker of an OBJ file's folder, at the folder the file is in.
     let onPickObjFolder: (ExternalDocumentReference?) -> Void
+    /// PrintDeck: the Prints tab, which opens the project just saved.
+    let onShowPrints: () -> Void
 
     /// The dialog the plate waits on, the first of Kotlin's `when`.
     private enum Shown: Equatable {
@@ -907,6 +910,10 @@ private struct PlateDialogs: ViewModifier {
             .archivePreviewSheet(
                 preview: shown?.archivePreview,
                 onSave: { await shell.saveArchive($0) },
+                onShowSaved: {
+                    shell.answerArchive(nil)
+                    onShowPrints()
+                },
                 onAnswer: { shell.answerArchive($0) }
             )
             .settingsQuestionDialog(
