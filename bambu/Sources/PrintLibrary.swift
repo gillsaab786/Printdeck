@@ -45,6 +45,11 @@ struct SavedModel: Codable, Identifiable, Equatable {
     var folder: UUID?
     /// How many prints were made of it.
     var sliced = 0
+    /// Not in the lists of version 1.3.0.
+    var estimate: ModelEstimate?
+
+    /// A 3MF project may hold several plates and its own settings, so it is not sliced by itself.
+    var estimable: Bool { ["STL", "OBJ", "AMF", "STEP", "STP"].contains(kind) }
 
     var kind: String { (file as NSString).pathExtension.uppercased() }
 }
@@ -291,6 +296,26 @@ final class PrintLibrary: ObservableObject {
     func rename(model id: UUID, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !name.isEmpty { change(model: id) { $0.name = name } }
+    }
+
+    /// Keeps what slicing it alone told.
+    func estimated(_ id: UUID, _ result: EstimateResult, with settings: PrintSettings) {
+        var estimate = ModelEstimate(settings: settings)
+        switch result {
+        case .cancelled: return
+        case .problem(let text): estimate.problem = text
+        case .found(let seconds, let grams, let meters):
+            estimate.minutes = max(1, (seconds + 30) / 60)
+            estimate.grams = grams
+            estimate.meters = meters
+        }
+        change(model: id) { $0.estimate = estimate }
+    }
+
+    /// Has them worked out anew, for settings changed under the same names.
+    func forgetEstimates(_ ids: [UUID]) {
+        for index in models.indices where ids.contains(models[index].id) { models[index].estimate = nil }
+        keep()
     }
 
     func put(model id: UUID, in folder: UUID?) { change(model: id) { $0.folder = folder } }

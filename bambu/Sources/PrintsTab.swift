@@ -22,18 +22,29 @@ public struct PrintsTab: View {
     @State private var chosenModels: Set<UUID> = []
     @State private var deletingModel: SavedModel?
     @State private var deletingFolder: PrintFolder?
+    /// The model being sliced to find out its time, and how far that is.
+    @State private var working: (id: UUID, done: Double)?
+    @Environment(\.scenePhase) private var scenePhase
     private let onOpenDevice: () -> Void
+    private let settings: PrintSettings?
+    private let estimate: (URL, @escaping @Sendable (Double) -> Void) async -> EstimateResult
     private let plateInUse: () -> Bool
     private let onPrepare: ([URL], Bool, Bool) -> Void
     private let onOpenArchive: ([URL]) -> Void
 
+    /// - settings: the print settings now chosen; nil before there are any.
+    /// - estimate: slices a file of the app by itself with them, telling how far it is.
     /// - plateInUse: whether models stand on the plate.
     /// - onPrepare: puts files of the app on the plate, with the first flag on an emptied one, and
     ///   with the second slices it at once.
     /// - onOpenArchive: shows what is in a ZIP archive.
-    public init(onOpenDevice: @escaping () -> Void, plateInUse: @escaping () -> Bool = { false },
+    public init(onOpenDevice: @escaping () -> Void, settings: PrintSettings? = nil,
+                estimate: @escaping (URL, @escaping @Sendable (Double) -> Void) async -> EstimateResult = { _, _ in .cancelled },
+                plateInUse: @escaping () -> Bool = { false },
                 onPrepare: @escaping ([URL], Bool, Bool) -> Void = { _, _, _ in }, onOpenArchive: @escaping ([URL]) -> Void = { _ in }) {
         self.onOpenDevice = onOpenDevice
+        self.settings = settings
+        self.estimate = estimate
         self.plateInUse = plateInUse
         self.onPrepare = onPrepare
         self.onOpenArchive = onOpenArchive
@@ -88,6 +99,8 @@ public struct PrintsTab: View {
         }
         .environment(\.printLANAccent, accent)
         .tint(accent.tint)
+        // One model at a time, only while the tab shows: leaving it stops the slice, and the engine is free.
+        .task(id: Estimating(model: nextToEstimate?.id, settings: settings, active: scenePhase == .active)) { await estimateNext() }
         .onAppear {
             if let opening = library.opening { folder = opening }
             library.opening = nil
@@ -193,6 +206,64 @@ public struct PrintsTab: View {
         if !archives.isEmpty { onOpenArchive(archives) }
     }
 
+    // MARK: Time and filament
+
+    private struct Estimating: Hashable {
+        let model: UUID?
+        let settings: PrintSettings?
+        let active: Bool
+    }
+
+    private var nextToEstimate: SavedModel? { models.first { $0.estimable && $0.estimate?.settings != settings } }
+
+    private func estimateNext() async {
+        guard scenePhase == .active, let settings, let model = nextToEstimate else { return }
+        working = (model.id, 0)
+        let result = await estimate(PrintLibrary.file(model)) { done in
+            Task { @MainActor in
+                if working?.id == model.id { working = (model.id, done) }
+            }
+        }
+        if working?.id == model.id { working = nil }
+        // The next one follows, as the one after this is then another.
+        if !Task.isCancelled { library.estimated(model.id, result, with: settings) }
+    }
+
+    /// What it takes, how far finding that out is, or the file's own facts.
+    private func facts(_ model: SavedModel) -> String {
+        if let working, working.id == model.id { return "Working it out… \(Int(working.done * 100))%" }
+        if let settings, model.estimable {
+            return model.estimate.flatMap { $0.settings == settings ? $0.text : nil } ?? "Waiting"
+        }
+        return [model.kind, ByteCountFormatter.string(fromByteCount: Int64(model.bytes), countStyle: .file)].joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func totalRow(_ settings: PrintSettings) -> some View {
+        let shown = models.filter(\.estimable)
+        let total = ModelEstimate.total(shown, settings)
+        HStack(spacing: 12) {
+            Image(systemName: "scalemass").frame(width: 28).foregroundStyle(accent.fill)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(total.known == 0 ? "Working out time and filament…"
+                    : "\(total.known == shown.count ? "All \(shown.count) parts" : "\(total.known) of \(shown.count) parts"): \(PrintTime.text(total.minutes))")
+                    .foregroundStyle(.white)
+                Text((total.known > 0 ? "\(ModelEstimate.weight(total.grams)) · \(ModelEstimate.length(total.meters)) of " : "With ")
+                    + PrintSettings.short(settings.filament))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button { library.forgetEstimates(shown.map(\.id)) } label: {
+                Image(systemName: "arrow.clockwise").foregroundStyle(.secondary).frame(width: 32, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(working != nil)
+            .accessibilityLabel("Work it out again")
+        }
+        .accessibilityElement(children: .contain)
+        .listRowBackground(PrintLANTheme.surface)
+    }
+
     // MARK: To slice
 
     private var modelSection: some View {
@@ -214,7 +285,10 @@ public struct PrintsTab: View {
                         Text(model.name).font(.body.weight(.medium)).lineLimit(2)
                         HStack(spacing: 6) {
                             if model.sliced > 0 { StateChip(text: "Sliced", color: .green) }
-                            Text(facts(model)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                            Text(facts(model)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                        }
+                        if folder == nil, let place = library.folders.first(where: { $0.id == model.folder })?.name {
+                            Text(place).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
@@ -237,15 +311,10 @@ public struct PrintsTab: View {
         } header: {
             Text("Models · \(models.count)")
         } footer: {
-            Text("Slice uses your current print settings and opens Preview, where you send it to the printer or save it. To change settings first, tap ••• and Open in Prepare.")
+            Text((settings.map { "Times are for one of each, printed by itself with \(PrintSettings.short($0.process)). " } ?? "")
+                + "Slice opens Preview, where you send it to the printer or save it. To change settings first, tap ••• and Open in Prepare.")
         }
         .listRowBackground(PrintLANTheme.surface)
-    }
-
-    private func facts(_ model: SavedModel) -> String {
-        [folder == nil ? library.folders.first { $0.id == model.folder }?.name : nil, model.kind,
-         ByteCountFormatter.string(fromByteCount: Int64(model.bytes), countStyle: .file)]
-            .compactMap { $0 }.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -285,7 +354,16 @@ public struct PrintsTab: View {
                 .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityLabel("Open in Prepare")
             Button { ask(models, slice: true) } label: {
-                Label(models.count == 1 ? "Slice \(models[0].name)" : "Slice \(models.count) together", systemImage: "square.3.layers.3d").lineLimit(1)
+                let title = models.count == 1 ? "Slice \(models[0].name)" : "Slice \(models.count) together"
+                let total = settings.map { ModelEstimate.total(models, $0) }
+                VStack(spacing: 1) {
+                    Label(title, systemImage: "square.3.layers.3d").lineLimit(1)
+                    if let total, total.known == models.count {
+                        Text("About \(PrintTime.text(total.minutes)) · \(ModelEstimate.weight(total.grams))").font(.caption.weight(.semibold)).opacity(0.75)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(title)
             }
             .buttonStyle(PrintLANPrimaryButton())
         }
@@ -349,7 +427,7 @@ public struct PrintsTab: View {
 
     @ViewBuilder
     private var folderSection: some View {
-        if folder != nil || !remaining.isEmpty { folderCard }
+        if folder != nil || !remaining.isEmpty || !models.isEmpty { folderCard }
     }
 
     private var folderCard: some View {
@@ -369,6 +447,7 @@ public struct PrintsTab: View {
                 }
                 .listRowBackground(PrintLANTheme.surface)
             }
+            if let settings, models.contains(where: \.estimable) { totalRow(settings) }
             let unsliced = models.filter { $0.sliced == 0 }
             if folder != nil, unsliced.count > 1 {
                 Button { ask(unsliced) } label: { Label("Open all \(unsliced.count) in Prepare", systemImage: "cube") }
@@ -405,7 +484,9 @@ public struct PrintsTab: View {
                 HStack {
                     Text("To print · \(prints.count)")
                     Spacer()
-                    if PrintLibrary.minutes(prints) > 0 { Text(PrintTime.text(PrintLibrary.minutes(prints))) }
+                    let grams = prints.reduce(0) { $0 + ($1.grams ?? 0) * Double($1.copiesLeft) }
+                    Text([PrintLibrary.minutes(prints) > 0 ? PrintTime.text(PrintLibrary.minutes(prints)) : nil,
+                          grams > 0 ? ModelEstimate.weight(grams) : nil].compactMap { $0 }.joined(separator: " · "))
                 }
             }
         } footer: {

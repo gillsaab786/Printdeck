@@ -129,6 +129,10 @@ final class PhoneLayoutTests: XCTestCase {
             guard button.waitForExistence(timeout: 10) else { return XCTFail("\(button) is missing") }
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
+        // Each part is sliced by itself for its time, and the total follows.
+        let total = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'All 3 parts: '")).firstMatch
+        XCTAssertTrue(total.waitForExistence(timeout: 180), "The time of all parts")
+        picture("j-times")
         // Two parts together, sliced as they are.
         touch(app.buttons["Select P1 port tile"].firstMatch)
         touch(app.buttons["Select P3 slide"].firstMatch)

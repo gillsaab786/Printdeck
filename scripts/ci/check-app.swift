@@ -36,7 +36,12 @@ struct Page: View {
             Group { if tab == 4 {
                 PrintDeckSettings(onOpenSlicerPreferences: {}, onOpenPrinterSetup: {}, onOpenProject: {}, onOpenAbout: {})
             } else if tab == 5 {
-                PrintsTab {}
+                PrintsTab(onOpenDevice: {}, settings: PrintSettings(printer: "A1", process: "0.20mm Standard @BBL A1", filament: "Bambu PETG Basic @BBL A1", plate: "PEI"),
+                          estimate: { _, progress in
+                              progress(0.4)
+                              try? await Task.sleep(for: .seconds(60))
+                              return .cancelled
+                          })
             } else {
                 BambuPrinterTab()
             } }
@@ -287,6 +292,23 @@ struct WidgetLooks: View {
             library.deleteProject(other)
         }
         check(library.models.count == 2 && library.folders.count == before + 1, "a project deleted")
+        // Time and filament, of the settings they were found with.
+        let petg = PrintSettings(printer: "A1", process: "0.20mm Standard @BBL A1", filament: "Bambu PETG Basic @BBL A1", plate: "PEI")
+        var pla = petg
+        pla.filament = "Bambu PLA Basic @BBL A1"
+        library.estimated(saved[0].id, .found(seconds: 4_290, grams: 34.4, meters: 11.42), with: petg)
+        library.estimated(saved[1].id, .cancelled, with: petg)
+        check(library.models[0].estimate?.text == "1h 12m · 34 g · 11.4 m" && library.models[1].estimate == nil, "an estimate")
+        library.estimated(saved[1].id, .found(seconds: 600, grams: 5.61, meters: 1.9), with: petg)
+        let total = ModelEstimate.total(library.models, petg)
+        check(total.known == 2 && total.minutes == 82 && abs(total.grams - 40.01) < 0.001, "the total \(total)")
+        check(ModelEstimate.total(library.models, pla).known == 0, "other settings")
+        library.estimated(saved[1].id, .problem("Too big"), with: petg)
+        check(library.models[1].estimate?.text == "Too big" && ModelEstimate.total(library.models, petg).known == 1, "one that does not fit")
+        check(Library(hub: .shared).models == library.models && PrintSettings.short(petg.filament) == "Bambu PETG Basic", "estimates kept")
+        library.forgetEstimates(saved.map(\.id))
+        check(library.models.allSatisfy { $0.estimate == nil }, "estimates forgotten")
+        library.estimated(saved[0].id, .found(seconds: 4_290, grams: 34.4, meters: 11.42), with: petg)
         // The plate of the first part takes its name and folder; a plate of other files does not.
         let plate = Bundle.main.resourceURL!.appending(path: "prints/Window vent plate.gcode.3mf")
         library.prepare([saved[0].id])

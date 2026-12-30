@@ -481,6 +481,15 @@ struct Workspace: View {
             if shownTab == .prints {
                 PrintsTab(
                     onOpenDevice: { showTab(.device) },
+                    settings: shell.plate.printSettings,
+                    estimate: { [container] file, progress in
+                        switch await container.estimate(file, progress: progress) {
+                        case .estimate(let found): .found(seconds: Int(found.seconds), grams: found.grams, meters: found.meters)
+                        case .tooBig: .problem("Doesn’t fit the plate as drawn")
+                        case .failed: .problem("Couldn’t work out the time")
+                        case .cancelled: .cancelled
+                        }
+                    },
                     plateInUse: { shell.plateInUse },
                     onPrepare: { files, emptied, slice in
                         showTab(.prepare)

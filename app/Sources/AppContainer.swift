@@ -1157,6 +1157,18 @@ final class AppContainer: AboutViewModelFactory {
     /// The Edit menu's "Delete all".
     func emptyPlate() { plateObjects.deleteAll() }
 
+    /// What printing a model by itself takes with the settings now chosen; null when it was not found out.
+    func estimate(_ file: URL, progress: @escaping @Sendable (Double) -> Void) async -> EstimateModelUseCase.Outcome {
+        let plate = observePlate()
+        guard let settled = try? await plate.first(where: { !$0.busy && $0.profiles != nil }), let profiles = settled.profiles else { return .cancelled }
+        let output = FileManager.default.temporaryDirectory.appending(path: "estimate-\(UUID().uuidString).gcode")
+        defer { try? FileManager.default.removeItem(at: output) }
+        return await EstimateModelUseCase(inspectModel: inspectModel, sliceModel: SliceModelUseCase(engine: engine), sceneFiles: sceneFiles)(
+            ModelPath(file.path(percentEncoded: false)), jobId: SliceJobId(UUID().uuidString.lowercased()),
+            output: OutputPath(output.path(percentEncoded: false)), profiles: profiles, progress: progress
+        )
+    }
+
     /// ArrangeJob, over every plate or the current one.
     func arrange(everyPlate: Bool) {
         let settings = observePlate().value.currentArrangeSettings

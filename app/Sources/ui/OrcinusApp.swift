@@ -341,8 +341,16 @@ struct ShellPlate: Equatable, Sendable {
     var sliceEnabled: Bool
     /// PresetBundle::is_bbl_vendor(): the Device tab is the Bambu Lab printer's. So it is until a printer is set up.
     var bambuPrinter: Bool
+    /// PrintDeck: what an estimate of a model depends on.
+    var printSettings: PrintSettings?
 
     init(_ plate: PlateState) {
+        printSettings = plate.profiles.map { profiles in
+            PrintSettings(
+                printer: profiles.printer.value, process: profiles.process.value,
+                filament: profiles.filament.value, plate: plate.presets?.bedType ?? ""
+            )
+        }
         bambuPrinter = plate.presets?.plateBedTypeSelectable ?? true
         setupRequired = plate.presets?.setupRequired
         loadProgress = plate.loadProgress
