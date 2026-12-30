@@ -336,6 +336,7 @@ struct OrcinusApp: View {
     let onDocumentsTaken: () -> Void
     @State private var shell: AppShellViewModel
     @State private var backStack: [AppPage] = []
+    @State private var pagesLeaving = false
     @Environment(\.keyboardShortcuts) private var shortcuts
     // The Setup Wizard's "Create" (user_guide_create_printer): CreatePrinterPresetDialog
     // of the sidebar opens once the wizard has closed.
@@ -381,7 +382,10 @@ struct OrcinusApp: View {
         let covered = !backStack.isEmpty
         // SideEffect { shortcuts?.covered = covered }
         let _ = (shortcuts?.covered = covered)
-        NavigationStack(path: $backStack) {
+        // PrintDeck: the pages' stack lies over the workspace rather than around it. The tabs have
+        // stacks of their own (Settings, Prints, Device), and within this one they lost their bars
+        // and ended the app as soon as a page was pushed (AnyNavigationPath's comparisonTypeMismatch).
+        ZStack {
             Workspace(
                 container: container,
                 shell: shell,
@@ -410,9 +414,26 @@ struct OrcinusApp: View {
                 createPrinterPending: createPrinterPending,
                 onCreatePrinterTaken: { createPrinterPending = false }
             )
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: AppPage.self) { page in
-                destination(page)
+            .accessibilityHidden(covered)
+            NavigationStack(path: $backStack) {
+                Color.clear
+                    .containerBackground(.clear, for: .navigation)
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(for: AppPage.self) { page in
+                        destination(page)
+                    }
+            }
+            .opacity(covered || pagesLeaving ? 1 : 0)
+            .allowsHitTesting(covered)
+            .accessibilityHidden(!covered)
+        }
+        .onChange(of: covered) {
+            // The last page slides away before its stack goes.
+            guard !covered else { return pagesLeaving = false }
+            pagesLeaving = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(500))
+                pagesLeaving = false
             }
         }
         // GUI_App::config_wizard_startup(): the Setup Wizard opens while no printer is set up.

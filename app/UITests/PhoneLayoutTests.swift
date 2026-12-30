@@ -103,7 +103,14 @@ final class PhoneLayoutTests: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
         }
-        XCTAssertTrue(app.staticTexts["Archive preview"].waitForExistence(timeout: 90))
+        let title = app.staticTexts["Archive preview"]
+        // The question about the work of a run that ended comes first.
+        for _ in 0..<30 where !title.exists {
+            if app.alerts.buttons["No"].exists { app.alerts.buttons["No"].tap() }
+            _ = title.waitForExistence(timeout: 3)
+        }
+        if !title.exists { picture("i-no-archive") }
+        XCTAssertTrue(title.exists)
         app.buttons["Save"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Saved in Prints as “Window vent PETG”"].waitForExistence(timeout: 20))
         picture("i-archive-saved")

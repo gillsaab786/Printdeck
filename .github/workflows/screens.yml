@@ -49,6 +49,10 @@ jobs:
             -skipPackagePluginValidation -skipMacroValidation -resultBundlePath ui.xcresult ARCHS=arm64 \
             -only-testing:OrcinusUITests/PhoneLayoutTests OTHER_LDFLAGS= GCC_PREPROCESSOR_DEFINITIONS= > ui.log 2>&1 || status=$?
           grep -E 'error:|passed|failed' ui.log | sort -u | head -40
+          # Why the app ended, if it did.
+          for log in $(ls -t ~/Library/Logs/DiagnosticReports/PrintDeck*.ips 2>/dev/null | head -2); do
+            grep -aoE '"(asi|exception|termination)" *: *.{0,600}' "$log" | head -4; grep -aoE '"symbol":"[^"]{0,160}"' "$log" | head -14
+          done
           mkdir -p shots; xcrun xcresulttool export attachments --path ui.xcresult --output-path shots || true
           python3 -c "import json,os;[os.rename('shots/'+a['exportedFileName'],'shots/'+a['suggestedHumanReadableName'].split('_')[0]+'.png') for t in json.load(open('shots/manifest.json')) for a in t['attachments']]" || true
           bash scripts/ci/show-shots.sh shots

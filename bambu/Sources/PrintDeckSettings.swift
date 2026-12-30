@@ -43,9 +43,7 @@ public struct PrintDeckSettings: View {
         (try? JSONDecoder().decode([SavedPrinter].self, from: savedPrinters)) ?? []
     }
 
-    /// The app's own pages lie on a navigation stack around the tabs, which takes a page pushed
-    /// here for one of its own: it then lies over every tab, and the next page of the app ends the
-    /// app. So these pages are drawn in place.
+    /// The pages of the settings, drawn in the tab's place under the tab bar.
     enum Page: String, CaseIterable {
         case alerts = "Alerts & background"
         case defaults = "Print defaults"
