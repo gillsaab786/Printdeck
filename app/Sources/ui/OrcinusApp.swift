@@ -43,6 +43,8 @@ final class AppShellViewModel {
     private let objCompanions: ObjCompanionsPrompt?
     /// The Edit menu's "Delete all", which Undo takes back.
     private let emptyPlate: @MainActor () -> Void
+    /// Arranges the objects of every plate, or those of the current one.
+    private let arrangePlate: @MainActor (Bool) -> Void
     @ObservationIgnored private let viewModelScope = AppScope()
 
     /// The plate, which the shell waits on (the profiles, before the files handed over load).
@@ -81,6 +83,7 @@ final class AppShellViewModel {
         defaultPage: AsyncStream<String?>,
         openFiles: OpenFilesUseCase,
         emptyPlate: @escaping @MainActor () -> Void = {},
+        arrangePlate: @escaping @MainActor (Bool) -> Void = { _ in },
         reloadFromDisk: ReloadFromDiskUseCase,
         texturePrompt: TextureImportPrompt,
         primitiveSizePrompt: PrimitiveSizePrompt,
@@ -100,6 +103,7 @@ final class AppShellViewModel {
         self.projectBackup = projectBackup
         self.openFilesUseCase = openFiles
         self.emptyPlate = emptyPlate
+        self.arrangePlate = arrangePlate
         self.reloadFromDisk = reloadFromDisk
         self.texturePrompt = texturePrompt
         self.primitiveSizePrompt = primitiveSizePrompt
@@ -169,6 +173,7 @@ final class AppShellViewModel {
         if let picked { BambuHub.shared.onPlate(picked.compactMap { savedEntries[$0] }) }
         if picked != nil { opened = nil }
         savedEntries = [:]
+        if let picked { arrangeOpened(picked) }
         openFilesUseCase.answer(picked)
     }
 
@@ -211,21 +216,64 @@ final class AppShellViewModel {
 
     var plateInUse: Bool { !plateFlow.value.objects.isEmpty }
 
+    /// Why saved models were not sliced; null while there is nothing to tell.
+    var sliceProblem: String?
+
     /// Puts files of the app's own on the plate, as those of an archive, and then slices it by request.
     func prepareSaved(_ files: [URL], emptied: Bool, slice: (() -> Void)?) {
         opened = nil
-        guard !plateFlow.value.busy else { return }
+        guard !plateFlow.value.busy else {
+            sliceProblem = "The plate is busy. Try again in a moment."
+            return
+        }
         if emptied { emptyPlate() }
+        let before = plateFlow.value.objects.count
         let project: (URL) -> Bool = { $0.pathExtension.lowercased() == "3mf" }
         func paths(_ files: [URL]) -> [ModelPath] { files.map { ModelPath($0.path(percentEncoded: false)) } }
         addModelToPlate.loadUnzipped(paths(files.filter(project)), paths(files.filter { !project($0) }))
-        guard let slice else { return }
-        Task { @MainActor [weak self, plateFlow] in
-            // Once the load is over with its questions; a load that failed leaves nothing to slice.
-            guard let done = try? await plateFlow.first(where: { !$0.busy && $0.plateQuestion == nil && $0.projectDrop == nil }), !done.objects.isEmpty else { return }
+        // A project of its own keeps the places it was saved with.
+        let arranges = !files.contains(where: project) && (files.count > 1 || before > 0)
+        Task { @MainActor [weak self] in
+            guard await self?.settled(beyond: before, started: true) == true else { return }
+            if arranges { await self?.arrange(everyPlate: slice == nil) }
+            guard let self, let slice else { return }
+            let state = plateFlow.value
+            guard state.objects.allSatisfy({ object in object.instances.allSatisfy { state.plateOf($0) == state.currentPlate } }) else {
+                sliceProblem = "These parts don’t all fit on one plate. Choose fewer and slice them in turns."
+                return
+            }
             // The shell's own view of the plate follows a moment later.
-            for _ in 0..<20 where self?.plate.sliceEnabled != true { try? await Task.sleep(for: .milliseconds(100)) }
-            if self?.plate.sliceEnabled == true { slice() }
+            for _ in 0..<20 where !plate.sliceEnabled { try? await Task.sleep(for: .milliseconds(100)) }
+            if plate.sliceEnabled { slice() }
+        }
+    }
+
+    /// The parts of an archive each lie where they were drawn, often one in another: apart, then.
+    private func arrangeOpened(_ entries: [ArchiveEntry]) {
+        guard entries.count > 1, !entries.contains(where: { $0.path.lowercased().hasSuffix(".3mf") }) else { return }
+        let before = plateFlow.value.objects.count
+        Task { @MainActor [weak self] in
+            if await self?.settled(beyond: before, started: false) == true { await self?.arrange(everyPlate: true) }
+        }
+    }
+
+    /// Waits for a load to end with its questions; false when it brought nothing.
+    private func settled(beyond count: Int, started: Bool) async -> Bool {
+        for _ in 0..<900 {
+            try? await Task.sleep(for: .milliseconds(200))
+            let state = plateFlow.value
+            if state.busy || state.plateQuestion != nil || state.projectDrop != nil { continue }
+            if state.objects.count > count, !state.objects.contains(where: \.placing) { return true }
+            if started, state.objects.count <= count { return false }
+        }
+        return false
+    }
+
+    private func arrange(everyPlate: Bool) async {
+        arrangePlate(everyPlate)
+        for _ in 0..<600 {
+            try? await Task.sleep(for: .milliseconds(200))
+            if !plateFlow.value.busy, !plateFlow.value.objects.contains(where: \.placing) { return }
         }
     }
 
@@ -377,6 +425,7 @@ struct OrcinusApp: View {
             defaultPage: container.defaultPage,
             openFiles: container.openFiles,
             emptyPlate: { [container] in container.emptyPlate() },
+            arrangePlate: { [container] in container.arrange(everyPlate: $0) },
             reloadFromDisk: container.reloadFromDisk,
             texturePrompt: container.texturePrompt,
             primitiveSizePrompt: container.primitiveSizePrompt,

@@ -292,6 +292,10 @@ struct WidgetLooks: View {
         library.prepare([saved[0].id])
         check(await library.addPlate(plate, name: "Untitled") == nil && library.prints.last?.name == "P1 port tile" && library.prints.last?.folder == place, "sliced from the project")
         check(library.models.first?.sliced == 1 && library.progress(of: place) == (0, 2), "still two to print")
+        library.prepare(saved.map(\.id))
+        check(await library.addPlate(plate, name: "x") == nil && library.prints.last?.name == "P1 port tile + 1 more" && library.prints.last?.folder == place, "two parts together")
+        if let both = library.prints.last { library.delete(both.id) }
+        check(Library.title(ofPlate: "P1_port_tile_-PLA_1h22m29s.gcode.3mf") == "P1 port tile" && Library.title(ofPlate: "Cube.3mf") == "Cube", "name of a plate")
         library.prepare([])
         check(await library.addPlate(plate, name: "Cube") == nil && library.prints.last?.name == "Cube" && library.prints.last?.folder == nil, "another plate")
         if let cube = library.prints.last { library.delete(cube.id) }

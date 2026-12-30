@@ -228,6 +228,13 @@ struct Workspace: View {
             },
             onShowPrints: { showTab(.prints) }
         ))
+        .background {
+            Color.clear.alert("PrintDeck", isPresented: Binding(get: { shell.sliceProblem != nil }, set: { if !$0 { shell.sliceProblem = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(shell.sliceProblem ?? "")
+            }
+        }
         // On a view of their own: a file importer above the tabs would keep
         // the importers of the pages inside from showing.
         .background { Color.clear.documentLaunches($documentLaunch) }

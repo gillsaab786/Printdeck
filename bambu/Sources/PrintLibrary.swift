@@ -220,6 +220,11 @@ final class PrintLibrary: ObservableObject {
         return name.isEmpty ? "Model" : name
     }
 
+    /// The slicer names a plate "cube_PLA_19m33s"; its material and time stand beside the name here.
+    static func title(ofPlate name: String) -> String {
+        readable(title(name).replacingOccurrences(of: "_-?[A-Za-z0-9+-]+_(\\d+[dhms])+$", with: "", options: .regularExpression))
+    }
+
     /// The name for the project of an archive: its one folder, or its file without the number a download got.
     static func title(ofArchive file: String, paths: [String]) -> String {
         let tops = Set(paths.map { $0.contains("/") ? String($0.prefix { $0 != "/" }) : "" })
@@ -304,7 +309,8 @@ final class PrintLibrary: ObservableObject {
     func addPlate(_ source: URL, name: String) async -> String? {
         let on = preparing.compactMap { id in models.first { $0.id == id } }
         let places = Set(on.map(\.folder))
-        let problem = await add(source, name: on.count == 1 ? on[0].name : name, folder: places.count == 1 ? on[0].folder : nil)
+        let title = on.isEmpty ? Self.title(ofPlate: name) : on.count == 1 ? on[0].name : "\(on[0].name) + \(on.count - 1) more"
+        let problem = await add(source, name: title, folder: places.count == 1 ? on[0].folder : nil)
         if problem == nil { for model in on { change(model: model.id) { $0.sliced += 1 } } }
         return problem
     }

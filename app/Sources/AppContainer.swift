@@ -1157,6 +1157,13 @@ final class AppContainer: AboutViewModelFactory {
     /// The Edit menu's "Delete all".
     func emptyPlate() { plateObjects.deleteAll() }
 
+    /// ArrangeJob, over every plate or the current one.
+    func arrange(everyPlate: Bool) {
+        let settings = observePlate().value.currentArrangeSettings
+        placePlateObjects(everyPlate ? .arrange(PlateManipulation.Arrange(settings: settings))
+            : .arrangePlate(PlateManipulation.ArrangePlate(settings: settings)))
+    }
+
     /// The container for the closures its members are made with, which reach
     /// it once it is made, as Kotlin's lambdas reach `this`.
     private let this = WeakReference<AppContainer>()
