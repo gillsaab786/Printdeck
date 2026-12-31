@@ -37,6 +37,8 @@ struct Page: View {
                 PrintDeckSettings(onOpenSlicerPreferences: {}, onOpenPrinterSetup: {}, onOpenProject: {}, onOpenAbout: {})
             } else if tab == 5 {
                 PrintsTab(onOpenDevice: {}, settings: PrintSettings(printer: "A1", process: "0.20mm Standard @BBL A1", filament: "Bambu PETG Basic @BBL A1", plate: "PEI"),
+                          bed: PlateBed(width: 256, depth: 256, height: 256, gap: 5, turns: false),
+                          size: { file in file.lastPathComponent.hasPrefix("P1") ? [60, 60, 4] : [80, 40, 4] }, fits: { _ in true },
                           estimate: { _, progress in
                               progress(0.4)
                               try? await Task.sleep(for: .seconds(60))
@@ -140,6 +142,7 @@ struct WidgetLooks: View {
         await queue(check)
         await project(check)
         plan(check)
+        together(check)
         widget(check)
         let text = failures.isEmpty ? "PASSED" : "FAILED: " + failures.joined(separator: ", ")
         try? text.write(to: URL.documentsDirectory.appending(path: "selftest.txt"), atomically: true, encoding: .utf8)
@@ -329,6 +332,60 @@ struct WidgetLooks: View {
             check(Library(hub: .shared).prints == library.prints && Library(hub: .shared).folders == library.folders, "the lists of 1.2.0")
             try? now.write(to: index)
         }
+    }
+
+    /// Which parts share a plate, and how the colours move with the picking.
+    private static func together(_ check: (Bool, String) -> Void) {
+        let bed = PlateBed(width: 256, depth: 256, height: 256, gap: 5, turns: false)
+        func part(_ width: Double, _ depth: Double) -> PlatePart { PlatePart(id: UUID(), width: width, depth: depth) }
+        // Two halves of a plate do not leave room for the gap; a half and a little less do.
+        check(!PlatePlan.packs([part(128, 250), part(128, 250)], bed) && PlatePlan.packs([part(128, 256), part(123, 256)], bed), "the gap")
+        check(PlatePlan.packs((0..<9).map { _ in part(82, 82) }, bed) && !PlatePlan.packs((0..<10).map { _ in part(82, 82) }, bed), "nine in a square")
+        check(!PlatePlan.packs([part(250, 100), part(100, 250)], bed), "a cross")
+        // Large, large, and three small ones of which each large one takes some.
+        let a = part(230, 150), b = part(230, 150), c = part(100, 90), d = part(60, 60), e = part(80, 40)
+        let parts = [a, b, c, d, e]
+        func plan(_ picked: [PlatePart], _ answers: FitAnswers = FitAnswers(), _ parts: [PlatePart]) -> PlatePlan {
+            PlatePlan(parts, picked: Set(picked.map(\.id)), bed: bed, answers: answers)
+        }
+        let base = plan([], FitAnswers(), parts)
+        check(base.plates.count == 2 && base.plate(of: a.id) != base.plate(of: b.id) && base.plates.flatMap(\.parts).count == 5, "two plates")
+        check(base.plate(of: a.id)?.colour == 0, "the first is red")
+        // b with all the small ones: a is left alone, without a colour.
+        let picked = plan([b, c, d], FitAnswers(), parts)
+        check(picked.plate(of: b.id)?.parts.contains(c.id) == true && picked.plate(of: b.id)?.parts.contains(d.id) == true, "the picked ones together")
+        check(picked.plate(of: a.id) != picked.plate(of: b.id) && picked.plate(of: a.id)?.colour != picked.plate(of: b.id)?.colour, "the other plate has another colour")
+        let alone = plan([b, c, d, e], FitAnswers(), parts)
+        check(alone.plate(of: a.id)?.colour == nil && alone.plate(of: b.id)?.colour != nil, "a part alone has none")
+        check(plan([a, b], FitAnswers(), parts).pickedFit != true, "two large ones")
+        // The slicer has the last word.
+        var answers = FitAnswers()
+        check(base.question != nil && !base.plates.allSatisfy(\.sure), "asks the slicer")
+        answers.told([a.id, c.id], false)
+        let told = plan([], answers, parts)
+        check(told.plate(of: a.id)?.parts.contains(c.id) == false && answers.fits([a.id, c.id, d.id]) == false, "what does not fit is parted")
+        answers.told([a.id, b.id], false)
+        check(plan([a, b], answers, parts).pickedFit == false, "too many picked")
+        answers = FitAnswers()
+        answers.told(Set(parts.map(\.id)), true)
+        let one = plan([], answers, parts)
+        check(one.plates.count == 1 && one.plates[0].sure && one.question == nil, "all on one, by the slicer")
+        // Asking comes to an end, whatever is answered.
+        for answer in [true, false, nil] as [Bool?] {
+            var answers = FitAnswers()
+            var asked = 0
+            while let question = plan([], answers, parts).question, asked < 200 {
+                answers.told(question, answer)
+                asked += 1
+            }
+            check(asked < 70 && plan([], answers, parts).question == nil, "the questions end after \(asked)")
+        }
+        let many = (0..<30).map { part(Double(40 + $0 * 5), Double(30 + $0 * 4)) }
+        let start = Date()
+        let shared = plan([], FitAnswers(), many)
+        let took = Date().timeIntervalSince(start)
+        check(Set(shared.plates.flatMap(\.parts)).count == 30 && took < 0.5, "thirty parts in \(took) s")
+        check(Set(shared.plates.compactMap(\.colour)).count == shared.plates.compactMap(\.colour).count, "a number for each plate")
     }
 
     private static func plan(_ check: (Bool, String) -> Void) {

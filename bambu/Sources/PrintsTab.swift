@@ -27,23 +27,33 @@ public struct PrintsTab: View {
     @Environment(\.scenePhase) private var scenePhase
     private let onOpenDevice: () -> Void
     private let settings: PrintSettings?
+    private let bed: PlateBed?
+    private let size: (URL) async -> [Double]?
+    private let fits: ([URL]) async -> Bool?
     private let estimate: (URL, @escaping @Sendable (Double) -> Void) async -> EstimateResult
     private let plateInUse: () -> Bool
     private let onPrepare: ([URL], Bool, Bool) -> Void
     private let onOpenArchive: ([URL]) -> Void
 
     /// - settings: the print settings now chosen; nil before there are any.
+    /// - bed: the printer's plate.
+    /// - size: width, depth and height of a file of the app; nil when it cannot be read.
+    /// - fits: whether the slicer arranges files of the app on one plate; nil when it did not find out.
     /// - estimate: slices a file of the app by itself with them, telling how far it is.
     /// - plateInUse: whether models stand on the plate.
     /// - onPrepare: puts files of the app on the plate, with the first flag on an emptied one, and
     ///   with the second slices it at once.
     /// - onOpenArchive: shows what is in a ZIP archive.
     public init(onOpenDevice: @escaping () -> Void, settings: PrintSettings? = nil,
+                bed: PlateBed? = nil, size: @escaping (URL) async -> [Double]? = { _ in nil }, fits: @escaping ([URL]) async -> Bool? = { _ in nil },
                 estimate: @escaping (URL, @escaping @Sendable (Double) -> Void) async -> EstimateResult = { _, _ in .cancelled },
                 plateInUse: @escaping () -> Bool = { false },
                 onPrepare: @escaping ([URL], Bool, Bool) -> Void = { _, _, _ in }, onOpenArchive: @escaping ([URL]) -> Void = { _ in }) {
         self.onOpenDevice = onOpenDevice
         self.settings = settings
+        self.bed = bed
+        self.size = size
+        self.fits = fits
         self.estimate = estimate
         self.plateInUse = plateInUse
         self.onPrepare = onPrepare
@@ -68,7 +78,8 @@ public struct PrintsTab: View {
     private var picked: [SavedPrint] { remaining.filter { chosen.contains($0.id) } }
 
     public var body: some View {
-        NavigationStack {
+        let plan = plan
+        return NavigationStack {
             List {
                 if let run = library.run {
                     Section { RunCard(library: library, run: run, status: connection.status, onOpenDevice: onOpenDevice) }
@@ -76,16 +87,16 @@ public struct PrintsTab: View {
                 }
                 if !nothing {
                     folderChips
-                    folderSection
+                    folderSection(plan)
                 }
                 remainingSection
-                if !models.isEmpty { modelSection }
+                if !models.isEmpty { modelSection(plan) }
                 if !printed.isEmpty { printedSection }
             }
             .printDeckPage()
             .overlay { if nothing { empty } }
             .safeAreaInset(edge: .bottom) {
-                if !pickedModels.isEmpty { sliceBar } else if library.run == nil, !remaining.isEmpty { startBar }
+                if !pickedModels.isEmpty { sliceBar(plan) } else if library.run == nil, !remaining.isEmpty { startBar }
             }
             .printDeckTabRoom()
             .navigationTitle("Prints")
@@ -100,7 +111,7 @@ public struct PrintsTab: View {
         .environment(\.printLANAccent, accent)
         .tint(accent.tint)
         // One model at a time, only while the tab shows: leaving it stops the slice, and the engine is free.
-        .task(id: Estimating(model: nextToEstimate?.id, settings: settings, active: scenePhase == .active)) { await estimateNext() }
+        .task(id: Job(work: nextWork(plan), settings: settings, bed: bed, active: scenePhase == .active)) { await work(nextWork(plan)) }
         .onAppear {
             if let opening = library.opening { folder = opening }
             library.opening = nil
@@ -206,27 +217,138 @@ public struct PrintsTab: View {
         if !archives.isEmpty { onOpenArchive(archives) }
     }
 
+    // MARK: Which parts print together
+
+    /// The parts still to print, and the ones picked, over plates: one of each.
+    private var plan: PlatePlan {
+        guard let bed else { return PlatePlan() }
+        let parts = models.compactMap { model -> PlatePart? in
+            guard model.sliced == 0 || chosenModels.contains(model.id), let size = model.size, size.count == 3,
+                  size[2] <= bed.height || bed.height <= 0,
+                  size[0] <= bed.width && size[1] <= bed.depth || bed.turns && size[1] <= bed.width && size[0] <= bed.depth else { return nil }
+            return PlatePart(id: model.id, width: size[0], depth: size[1])
+        }
+        return PlatePlan(parts, picked: chosenModels, bed: bed, answers: library.answers.context == context ? library.answers : FitAnswers())
+    }
+
+    /// What the slicer's answers hold for.
+    private var context: Int {
+        var hasher = Hasher()
+        hasher.combine(settings)
+        hasher.combine(bed)
+        return hasher.finalize()
+    }
+
+    private static let rainbow: [Color] = [
+        Color(red: 1, green: 0.23, blue: 0.19), Color(red: 1, green: 0.58, blue: 0), Color(red: 1, green: 0.87, blue: 0.1),
+        Color(red: 0.2, green: 0.82, blue: 0.35), Color(red: 0.1, green: 0.58, blue: 1), Color(red: 0.42, green: 0.36, blue: 0.95), Color(red: 0.8, green: 0.4, blue: 1),
+    ]
+
+    /// The thick line under a part, with the number of its plate for who does not tell the colours apart.
+    @ViewBuilder
+    private func plateLine(_ plate: PlatePlan.Plate) -> some View {
+        if let colour = plate.colour {
+            let tint = Self.rainbow[colour % PlatePlan.colours]
+            HStack(spacing: 8) {
+                Capsule().fill(tint).frame(height: 5)
+                Text("\(colour + 1)").font(.caption2.weight(.bold)).monospacedDigit().foregroundStyle(tint)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Plate colour \(colour + 1)")
+        }
+    }
+
+    /// How many plates all take, and each colour to pick its parts with one tap.
+    @ViewBuilder
+    private func platesRow(_ plan: PlatePlan) -> some View {
+        let coloured = plan.plates.filter { $0.colour != nil }.sorted { ($0.colour ?? 0) < ($1.colour ?? 0) }
+        if !coloured.isEmpty {
+            let count = plan.plates.reduce(0) { $0 + $1.parts.count }
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(count) parts on \(plan.plates.count) \(plan.plates.count == 1 ? "plate" : "plates")").foregroundStyle(.white)
+                    Text(plan.plates.allSatisfy(\.sure) ? "Same colour prints together. Tap a colour to select it." : "Same colour prints together. Checking with the slicer…")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(coloured, id: \.colour) { plate in
+                            let all = Set(plate.parts)
+                            let chosen = chosenModels == all
+                            let total = settings.map { ModelEstimate.total(models.filter { all.contains($0.id) }, $0) }
+                            Button { chosenModels = chosen ? [] : all } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text("\(all.count) parts" + (total.map { $0.known == all.count ? " · \(PrintTime.text($0.minutes))" : "" } ?? ""))
+                                        .font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
+                                    plateLine(plate)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .frame(minWidth: 96, minHeight: 46)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .background(.white.opacity(chosen ? 0.18 : 0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Select plate \((plate.colour ?? 0) + 1), \(all.count) parts")
+                            .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            .listRowBackground(PrintLANTheme.surface)
+        }
+    }
+
     // MARK: Time and filament
 
-    private struct Estimating: Hashable {
-        let model: UUID?
+    /// The size of each part, which are for the colours, then what fits together, then the slow slices for the times.
+    private enum Work: Hashable { case size(UUID), fit(Set<UUID>), estimate(UUID) }
+
+    private struct Job: Hashable {
+        let work: Work?
         let settings: PrintSettings?
+        let bed: PlateBed?
         let active: Bool
     }
 
-    private var nextToEstimate: SavedModel? { models.first { $0.estimable && $0.estimate?.settings != settings } }
+    private func nextWork(_ plan: PlatePlan) -> Work? {
+        if let model = models.first(where: { $0.estimable && $0.size == nil }) { return .size(model.id) }
+        if let question = plan.question { return .fit(question) }
+        return models.first { $0.estimable && $0.estimate?.settings != settings }.map { .estimate($0.id) }
+    }
 
-    private func estimateNext() async {
-        guard scenePhase == .active, let settings, let model = nextToEstimate else { return }
-        working = (model.id, 0)
-        let result = await estimate(PrintLibrary.file(model)) { done in
-            Task { @MainActor in
-                if working?.id == model.id { working = (model.id, done) }
+    /// Does one thing; what it finds makes another one the next.
+    private func work(_ work: Work?) async {
+        guard scenePhase == .active, let settings, let work else { return }
+        switch work {
+        case .size(let id):
+            guard let model = library.models.first(where: { $0.id == id }) else { return }
+            let found = await size(PrintLibrary.file(model))
+            if !Task.isCancelled { library.measured(id, found ?? []) }
+        case .fit(let ids):
+            let context = context
+            // In the list's order, as they are put on the plate to slice.
+            let answer = await fits(library.models.filter { ids.contains($0.id) }.map { PrintLibrary.file($0) })
+            if !Task.isCancelled { library.fitting(ids, answer, context: context) }
+        case .estimate(let id):
+            guard let model = library.models.first(where: { $0.id == id }) else { return }
+            working = (id, 0)
+            let result = await estimate(PrintLibrary.file(model)) { done in
+                Task { @MainActor in
+                    if working?.id == id { working = (id, done) }
+                }
             }
+            if working?.id == id { working = nil }
+            if !Task.isCancelled { library.estimated(id, result, with: settings) }
         }
-        if working?.id == model.id { working = nil }
-        // The next one follows, as the one after this is then another.
-        if !Task.isCancelled { library.estimated(model.id, result, with: settings) }
+    }
+
+    private func mates(_ model: SavedModel, _ plate: PlatePlan.Plate?) -> String {
+        guard let plate, plate.colour != nil else { return "" }
+        return "Prints together with " + models.filter { $0.id != model.id && plate.parts.contains($0.id) }.map(\.name).joined(separator: ", ")
     }
 
     /// What it takes, how far finding that out is, or the file's own facts.
@@ -266,11 +388,12 @@ public struct PrintsTab: View {
 
     // MARK: To slice
 
-    private var modelSection: some View {
+    private func modelSection(_ plan: PlatePlan) -> some View {
         Section {
             ForEach(models) { model in
                 let chosen = chosenModels.contains(model.id)
-                HStack(spacing: 10) {
+                let plate = plan.plate(of: model.id)
+                VStack(spacing: 8) { HStack(spacing: 10) {
                     Button { if chosen { chosenModels.remove(model.id) } else { chosenModels.insert(model.id) } } label: {
                         Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
                             .font(.title2)
@@ -280,6 +403,7 @@ public struct PrintsTab: View {
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Select \(model.name)")
+                    .accessibilityHint(mates(model, plate))
                     .accessibilityAddTraits(chosen ? .isSelected : [])
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.name).font(.body.weight(.medium)).lineLimit(2)
@@ -305,6 +429,9 @@ public struct PrintsTab: View {
                     .buttonStyle(.borderless)
                     .accessibilityLabel("More for \(model.name)")
                 }
+                    if let plate { plateLine(plate) }
+                }
+                .listRowSeparator(plate?.colour == nil ? .automatic : .hidden, edges: .bottom)
                 .contextMenu { menu(model) }
                 .swipeActions { Button("Delete", role: .destructive) { deletingModel = model } }
             }
@@ -346,8 +473,9 @@ public struct PrintsTab: View {
         onPrepare(wanted.models.map { PrintLibrary.file($0) }, emptied, wanted.slice)
     }
 
-    private var sliceBar: some View {
+    private func sliceBar(_ plan: PlatePlan) -> some View {
         let models = pickedModels
+        let tooMany = plan.pickedFit == false
         return HStack(spacing: 10) {
             Button { ask(models) } label: { Image(systemName: "cube").font(.title3.weight(.semibold)).frame(width: 50, height: 50) }
                 .buttonStyle(.plain)
@@ -358,7 +486,9 @@ public struct PrintsTab: View {
                 let total = settings.map { ModelEstimate.total(models, $0) }
                 VStack(spacing: 1) {
                     Label(title, systemImage: "square.3.layers.3d").lineLimit(1)
-                    if let total, total.known == models.count {
+                    if tooMany {
+                        Text("Too many for one plate").font(.caption.weight(.semibold))
+                    } else if let total, total.known == models.count {
                         Text("\(models.count == 1 ? "About" : "Up to") \(PrintTime.text(total.minutes)) · \(ModelEstimate.weight(total.grams))").font(.caption.weight(.semibold)).opacity(0.75)
                     }
                 }
@@ -366,6 +496,8 @@ public struct PrintsTab: View {
                 .accessibilityLabel(title)
             }
             .buttonStyle(PrintLANPrimaryButton())
+            .disabled(tooMany)
+            .opacity(tooMany ? 0.55 : 1)
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
@@ -426,11 +558,11 @@ public struct PrintsTab: View {
     }
 
     @ViewBuilder
-    private var folderSection: some View {
-        if folder != nil || !remaining.isEmpty || !models.isEmpty { folderCard }
+    private func folderSection(_ plan: PlatePlan) -> some View {
+        if folder != nil || !remaining.isEmpty || !models.isEmpty { folderCard(plan) }
     }
 
-    private var folderCard: some View {
+    private func folderCard(_ plan: PlatePlan) -> some View {
         Section {
             if let folder, let item = library.folders.first(where: { $0.id == folder }) {
                 let progress = library.progress(of: folder)
@@ -448,6 +580,7 @@ public struct PrintsTab: View {
                 .listRowBackground(PrintLANTheme.surface)
             }
             if let settings, models.contains(where: \.estimable) { totalRow(settings) }
+            platesRow(plan)
             let unsliced = models.filter { $0.sliced == 0 }
             if folder != nil, unsliced.count > 1 {
                 Button { ask(unsliced) } label: { Label("Open all \(unsliced.count) in Prepare", systemImage: "cube") }

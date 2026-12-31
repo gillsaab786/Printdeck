@@ -48,6 +48,9 @@ struct SavedModel: Codable, Identifiable, Equatable {
     /// Not in the lists of version 1.3.0.
     var estimate: ModelEstimate?
 
+    /// Width, depth and height in millimetres as it was drawn; empty for a file that could not be read.
+    var size: [Double]?
+
     /// A 3MF project may hold several plates and its own settings, so it is not sliced by itself.
     var estimable: Bool { ["STL", "OBJ", "AMF", "STEP", "STP"].contains(kind) }
 
@@ -79,6 +82,8 @@ final class PrintLibrary: ObservableObject {
     @Published private(set) var prints: [SavedPrint] = []
     @Published private(set) var folders: [PrintFolder] = []
     @Published private(set) var models: [SavedModel] = []
+    /// Which parts the slicer found to fit on one plate.
+    @Published private(set) var answers = FitAnswers()
     @Published private(set) var run: Run?
     @Published var problem: String?
     /// A folder just saved, which the Prints tab opens at once.
@@ -310,6 +315,13 @@ final class PrintLibrary: ObservableObject {
             estimate.meters = meters
         }
         change(model: id) { $0.estimate = estimate }
+    }
+
+    func measured(_ id: UUID, _ size: [Double]) { change(model: id) { $0.size = size } }
+
+    func fitting(_ parts: Set<UUID>, _ answer: Bool?, context: Int) {
+        if answers.context != context { answers = FitAnswers(context: context) }
+        answers.told(parts, answer)
     }
 
     /// Has them worked out anew, for settings changed under the same names.

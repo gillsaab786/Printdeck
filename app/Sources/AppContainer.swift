@@ -1169,6 +1169,30 @@ final class AppContainer: AboutViewModelFactory {
         )
     }
 
+    private var fitTogether: FitTogetherUseCase {
+        FitTogetherUseCase(inspectModel: inspectModel, placeModels: PlaceModelsUseCase(inspector: engine), sceneFiles: sceneFiles)
+    }
+
+    private func settledPlate() async -> (PlateState, SlicingProfileSelection)? {
+        guard let state = try? await observePlate().first(where: { !$0.busy && $0.profiles != nil }), let profiles = state.profiles else { return nil }
+        return (state, profiles)
+    }
+
+    /// Width, depth and height of a model as it was drawn; null when it cannot be read.
+    func size(_ file: URL) async -> ModelDimensions? {
+        guard let (_, profiles) = await settledPlate() else { return nil }
+        return await fitTogether.size(ModelPath(file.path(percentEncoded: false)), profiles: profiles)
+    }
+
+    /// Whether the slicer arranges the models on one plate; null when it was not found out.
+    func fits(_ files: [URL]) async -> Bool? {
+        guard let (state, profiles) = await settledPlate() else { return nil }
+        return await fitTogether(
+            files.map { ModelPath($0.path(percentEncoded: false)) }, profiles: profiles,
+            settings: state.currentArrangeSettings, plateSettings: state.partPlates().map(\.settings)
+        )
+    }
+
     /// ArrangeJob, over every plate or the current one.
     func arrange(everyPlate: Bool) {
         let settings = observePlate().value.currentArrangeSettings

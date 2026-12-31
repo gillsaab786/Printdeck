@@ -343,6 +343,8 @@ struct ShellPlate: Equatable, Sendable {
     var bambuPrinter: Bool
     /// PrintDeck: what an estimate of a model depends on.
     var printSettings: PrintSettings?
+    /// PrintDeck: the plate the saved models are shared out over.
+    var bed: PlateBed?
 
     init(_ plate: PlateState) {
         printSettings = plate.profiles.map { profiles in
@@ -350,6 +352,12 @@ struct ShellPlate: Equatable, Sendable {
                 printer: profiles.printer.value, process: profiles.process.value,
                 filament: profiles.filament.value, plate: plate.presets?.bedType ?? ""
             )
+        }
+        let area = plate.plate?.geometry.printableArea ?? []
+        if let left = area.map(\.x).min(), let right = area.map(\.x).max(), let front = area.map(\.y).min(), let back = area.map(\.y).max() {
+            let arrange = plate.currentArrangeSettings
+            bed = PlateBed(width: Double(right - left), depth: Double(back - front), height: plate.plate?.geometry.printableHeight ?? 0,
+                           gap: arrange.distance > 0 ? arrange.distance : 5, turns: arrange.enableRotation)
         }
         bambuPrinter = plate.presets?.plateBedTypeSelectable ?? true
         setupRequired = plate.presets?.setupRequired

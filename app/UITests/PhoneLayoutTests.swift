@@ -128,9 +128,22 @@ final class PhoneLayoutTests: XCTestCase {
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         // Each part is sliced by itself for its time, and the total follows.
-        let total = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'All 3 parts: '")).firstMatch
-        XCTAssertTrue(total.waitForExistence(timeout: 180), "The time of all parts")
+        let total = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'All 6 parts: '")).firstMatch
+        XCTAssertTrue(total.waitForExistence(timeout: 400), "The time of all parts")
         picture("j-times")
+        XCTAssertTrue(app.staticTexts["6 parts on 2 plates"].exists, "The plates")
+        XCTAssertTrue(app.staticTexts["Same colour prints together. Tap a colour to select it."].waitForExistence(timeout: 60), "The slicer agrees")
+        // The two large parts, which do not go together, and then one of them alone with a small one.
+        touch(app.buttons["Select P4 frame"].firstMatch)
+        touch(app.buttons["Select P5 cover"].firstMatch)
+        Thread.sleep(forTimeInterval: 8)
+        picture("j-toomany")
+        touch(app.buttons["Select P4 frame"].firstMatch)
+        touch(app.buttons["Select P6 plate"].firstMatch)
+        Thread.sleep(forTimeInterval: 8)
+        picture("j-recoloured")
+        touch(app.buttons["Select P5 cover"].firstMatch)
+        touch(app.buttons["Select P6 plate"].firstMatch)
         // Two parts together, sliced as they are.
         touch(app.buttons["Select P1 port tile"].firstMatch)
         touch(app.buttons["Select P3 slide"].firstMatch)

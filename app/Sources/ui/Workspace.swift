@@ -482,6 +482,11 @@ struct Workspace: View {
                 PrintsTab(
                     onOpenDevice: { showTab(.device) },
                     settings: shell.plate.printSettings,
+                    bed: shell.plate.bed,
+                    size: { [container] file in
+                        await container.size(file).map { [$0.widthMillimeters, $0.depthMillimeters, $0.heightMillimeters] }
+                    },
+                    fits: { [container] files in await container.fits(files) },
                     estimate: { [container] file, progress in
                         switch await container.estimate(file, progress: progress) {
                         case .estimate(let found): .found(seconds: Int(found.seconds), grams: found.grams, meters: found.meters)
