@@ -427,7 +427,7 @@ public struct PrintsTab: View {
                         Text(model.name).font(.body.weight(.medium)).lineLimit(2)
                         HStack(spacing: 6) {
                             if model.sliced > 0 { StateChip(text: "Sliced", color: .green) }
-                            Text(facts(model)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                            Text(facts(model)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                         }
                         if folder == nil, let place = library.folders.first(where: { $0.id == model.folder })?.name {
                             Text(place).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
@@ -499,14 +499,22 @@ public struct PrintsTab: View {
                 .buttonStyle(.plain)
                 .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityLabel("Open in Prepare")
+            if tooMany {
+                VStack(spacing: 2) {
+                    Label("Too many for one plate", systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(.orange)
+                    Text("Untick the parts with another colour").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+                }
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.orange.opacity(0.6)))
+                .accessibilityElement(children: .combine)
+            } else {
             Button { ask(models, slice: true) } label: {
                 let title = models.count == 1 ? "Slice \(models[0].name)" : "Slice \(models.count) together"
                 let total = settings.map { ModelEstimate.total(models, $0) }
                 VStack(spacing: 1) {
                     Label(title, systemImage: "square.3.layers.3d").lineLimit(1)
-                    if tooMany {
-                        Text("Too many for one plate").font(.caption.weight(.semibold))
-                    } else if let total, total.known == models.count {
+                    if let total, total.known == models.count {
                         Text("\(models.count == 1 ? "About" : "Up to") \(PrintTime.text(total.minutes)) · \(ModelEstimate.weight(total.grams))").font(.caption.weight(.semibold)).opacity(0.75)
                     }
                 }
@@ -514,8 +522,7 @@ public struct PrintsTab: View {
                 .accessibilityLabel(title)
             }
             .buttonStyle(PrintLANPrimaryButton())
-            .disabled(tooMany)
-            .opacity(tooMany ? 0.55 : 1)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 8)

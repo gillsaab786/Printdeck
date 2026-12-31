@@ -252,7 +252,8 @@ public enum AppConfigKeys {
     public static let showCollisionVolumes = "show_collision_volumes"
     /// The canvas menu's "Center of mass" (GUI_App::show_center_of_mass()).
     public static let showCenterOfMass = "show_center_of_mass"
-    public static let showGcodeWindow = "show_gcode_window"
+    /// PrintDeck: a key of its own, since OrcaSlicer writes true for show_gcode_window; on a phone the window hides the parts.
+    public static let showGcodeWindow = "printdeck_show_gcode_window"
     public static let previewDefaultViewType = "preview_default_view_type"
     public static let previewLastViewType = "preview_last_view_type"
     public static let previewDimPreviousLayers = "preview_dim_previous_layers"

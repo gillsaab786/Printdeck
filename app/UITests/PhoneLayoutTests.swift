@@ -142,6 +142,7 @@ final class PhoneLayoutTests: XCTestCase {
         touch(app.buttons["Select P5 cover"].firstMatch)
         Thread.sleep(forTimeInterval: 8)
         picture("j-toomany")
+        XCTAssertFalse(app.buttons["Slice 2 together"].exists, "Two large parts do not go together")
         touch(app.buttons["Select P4 frame"].firstMatch)
         touch(app.buttons["Select P6 plate"].firstMatch)
         Thread.sleep(forTimeInterval: 8)

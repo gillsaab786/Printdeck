@@ -95,7 +95,7 @@ public final class AppPreferences: Sendable {
                 realisticGloss: values[AppConfigKeys.openglRealisticGloss].map { AppConfigKeys.bool(value: $0) } ?? true,
                 axes: values[AppConfigKeys.showAxes].map { $0 == "true" } ?? true,
                 gridlines: values[AppConfigKeys.showPlateGridlines].map { AppConfigKeys.bool(value: $0) } ?? true,
-                gcodeWindow: values[AppConfigKeys.showGcodeWindow].map { AppConfigKeys.bool(value: $0) } ?? true,
+                gcodeWindow: values[AppConfigKeys.showGcodeWindow].map { AppConfigKeys.bool(value: $0) } ?? false,
                 previewDefaultViewType: (values[AppConfigKeys.previewDefaultViewType] ?? "").ifEmpty("auto"),
                 previewLastViewType: values[AppConfigKeys.previewLastViewType] ?? "",
                 dimPreviousLayers: AppConfigKeys.bool(value: values[AppConfigKeys.previewDimPreviousLayers]),

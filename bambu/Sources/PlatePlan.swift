@@ -118,7 +118,13 @@ struct PlatePlan: Equatable {
         var baseColours: [(parts: Set<UUID>, colour: Int)] = []
         for plate in base where plate.count > 1 { baseColours.append((Set(plate), baseColours.count)) }
         let seed = parts.map(\.id).filter(picked.contains)
-        let shared = seed.isEmpty ? base : share(seed)
+        // Picked parts known not to fit are parted, so that the colours tell which are in the way.
+        var kept = seed
+        if seed.count > 1, answers.fits(Set(seed)) == false {
+            kept = []
+            for part in seed where likely(kept + [part]) { kept.append(part) }
+        }
+        let shared = kept.isEmpty ? base : share(kept)
         // A plate keeps the colour its parts had before the picking: the picked one first, then those with the most in common.
         var used: Set<Int> = []
         var colours: [Int: Int] = [:]
@@ -145,10 +151,10 @@ struct PlatePlan: Equatable {
             if pickedFit == nil, !answers.open(Set(seed)), !likely(seed) { pickedFit = false }
         }
 
-        question = nextQuestion(known, seed: seed, bed: bed, answers: answers)
+        question = nextQuestion(known, seed: seed, kept: kept, bed: bed, answers: answers)
     }
 
-    private func nextQuestion(_ known: [UUID: PlatePart], seed: [UUID], bed: PlateBed, answers: FitAnswers) -> Set<UUID>? {
+    private func nextQuestion(_ known: [UUID: PlatePart], seed: [UUID], kept: [UUID], bed: PlateBed, answers: FitAnswers) -> Set<UUID>? {
         if seed.count > 1, answers.open(Set(seed)) { return Set(seed) }
         let several = plates.filter { $0.parts.count > 1 }.sorted { a, b in seed.contains(where: a.parts.contains) && !seed.contains(where: b.parts.contains) }
         if let plate = several.first(where: { answers.open(Set($0.parts)) }) { return Set(plate.parts) }
@@ -156,7 +162,7 @@ struct PlatePlan: Equatable {
         guard known.count <= 24, answers.count < 60 else { return nil }
         for (index, plate) in plates.enumerated() {
             for other in plates[(index + 1)...] {
-                for part in other.parts where !seed.contains(part) {
+                for part in other.parts where !kept.contains(part) {
                     let both = Set(plate.parts + [part])
                     let area = both.reduce(0) { $0 + (known[$1]?.area ?? 0) }
                     if area <= bed.width * bed.depth, answers.open(both) { return both }
