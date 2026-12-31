@@ -516,6 +516,8 @@ struct PreviewScreen: View {
             try? files.createDirectory(at: folder, withIntermediateDirectories: true)
             files.createFile(atPath: file.path(percentEncoded: false), contents: nil)
             if await slicedExport.export(documentReference(file)) {
+                // "Exported successfully" is of a file nobody asked for, and reads as if it were sent.
+                onCloseExportFinished()
                 await take(file, name)
             } else {
                 // The export has shown its own message.

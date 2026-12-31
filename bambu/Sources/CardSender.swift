@@ -129,6 +129,11 @@ final class CardSender: ObservableObject {
         return nil
     }
 
+    /// A name to read, without the endings.
+    nonisolated static func title(_ name: String) -> String {
+        name.replacingOccurrences(of: "(\\.gcode)?(\\.3mf)?$", with: "", options: .regularExpression).replacingOccurrences(of: "_", with: " ")
+    }
+
     /// The name on the printer's screen: the print's own, and when it was sent, so that none takes another's place.
     nonisolated static func cardName(_ name: String, at date: Date = Date(), taken: Set<String> = []) -> String {
         let plain = name.replacingOccurrences(of: "(\\.gcode)?(\\.3mf)?$", with: "", options: .regularExpression)
@@ -186,7 +191,7 @@ public struct CardSendBanner: View {
             Button { sender.dismiss() } label: {
                 Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(.secondary).frame(width: 36, height: 44).contentShape(Rectangle())
             }
-            .accessibilityLabel(sender.active ? "Cancel sending" : "Close")
+            .accessibilityLabel(sender.active ? "Cancel sending" : "Close SD card message")
         }
         .buttonStyle(.plain)
         .padding(.leading, 14)
@@ -200,14 +205,14 @@ public struct CardSendBanner: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var name: String { sender.items.first?.name ?? "the print" }
+    private var name: String { sender.items.first.map { CardSender.title($0.name) } ?? "the print" }
     private var more: String { sender.items.count > 1 ? " · \(sender.items.count - 1) more to go" : "" }
 
     private func title(_ stage: CardSender.Stage) -> String {
         switch stage {
         case .waiting: "Getting \(name) ready"
         case .sending: "Sending \(name) to the SD card\(more)"
-        case .done(let count, let last): count == 1 ? "\(last) is on the SD card" : "\(count) prints are on the SD card"
+        case .done(let count, let last): count == 1 ? "\(CardSender.title(last)) is on the SD card" : "\(count) prints are on the SD card"
         case .failed: "\(name) wasn’t sent"
         }
     }
