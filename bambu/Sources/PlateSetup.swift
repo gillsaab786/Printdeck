@@ -58,7 +58,10 @@ public struct PlateSetupRow: View {
             .frame(minWidth: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(names).foregroundStyle(.white).lineLimit(2)
-                Label(PlateSetup.order(byObject: setup.byObject), systemImage: setup.byObject ? "square.on.square.dashed" : "square.3.layers.3d")
+                HStack(spacing: 5) {
+                    Image(systemName: setup.byObject ? "square.on.square.dashed" : "square.3.layers.3d")
+                    Text(PlateSetup.order(byObject: setup.byObject))
+                }
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)

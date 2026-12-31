@@ -124,7 +124,11 @@ final class PhoneLayoutTests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         picture("j-project")
         func touch(_ button: XCUIElement) {
-            guard button.waitForExistence(timeout: 10) else { return XCTFail("\(button) is missing") }
+            // Rows out of sight are not there: down the list first, and then up it.
+            _ = button.waitForExistence(timeout: 2)
+            func seen() -> Bool { button.exists && button.frame.minY > 110 && button.frame.maxY < app.frame.height - 170 }
+            for step in 0..<8 where !seen() { if step < 3 { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) } }
+            guard button.exists else { return XCTFail("\(button) is missing") }
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         // Each part is sliced by itself for its time, and the total follows.
@@ -150,7 +154,7 @@ final class PhoneLayoutTests: XCTestCase {
         picture("k-chosen")
         let slice = app.buttons["Slice 2 together"].firstMatch
         XCTAssertLessThan(slice.frame.maxY, app.buttons["Home"].firstMatch.frame.minY + 4, "The button stands over the tab bar")
-        touch(slice)
+        slice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let save = app.buttons["Save to Prints"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 90))
         Thread.sleep(forTimeInterval: 12)
