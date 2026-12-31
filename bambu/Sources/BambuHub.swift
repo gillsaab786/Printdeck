@@ -18,6 +18,8 @@ public final class BambuHub: ObservableObject {
     private var control: (resume: Bool, until: Date)?
     private var watching: Set<AnyCancellable> = []
 
+    private(set) lazy var card = CardSender(hub: self)
+
     @Published var job: PrinterJob?
     @Published var options: PrinterStartOptions?
     @Published var assignments: [Int: Int] = [:]
@@ -199,7 +201,7 @@ public final class BambuHub: ObservableObject {
 
     /// The name one gave the print: an upload has a mark of its own at its end.
     static func widgetTitle(_ file: String) -> String {
-        file.replacingOccurrences(of: "(-[0-9A-Fa-f]{8})?(\\.gcode)?(\\.3mf)?$", with: "", options: .regularExpression)
+        file.replacingOccurrences(of: "(-[0-9A-Fa-f]{8}|-[0-9]{1,2}[A-Z][a-z]{2}-[0-9]{4}(-[0-9]+)?)?(\\.gcode)?(\\.3mf)?$", with: "", options: .regularExpression)
     }
 
     private func tell(_ status: PrinterStatus, serial: String) {
@@ -231,6 +233,15 @@ public final class BambuHub: ObservableObject {
             }
         }
     }
+
+    /// Puts a sliced plate, in a folder of its own that goes with it, on the printer's SD card without starting it.
+    public func sendToCard(_ file: URL, name: String) {
+        card.send([CardSender.Item(file: file, name: name, retained: ModelFile(file, cleanup: file.deletingLastPathComponent()))])
+    }
+
+    var hasPrinter: Bool { !host.isEmpty && !serial.isEmpty }
+
+    func connectIfNeeded() { connect() }
 
     /// The options new prints start with (Settings › Print defaults).
     var printDefaults: PrinterStartOptions {

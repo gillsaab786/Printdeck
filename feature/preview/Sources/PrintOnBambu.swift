@@ -6,6 +6,9 @@ extension EnvironmentValues {
     /// name, to a Bambu Lab printer on the local network. Set by the app's root.
     @Entry public var printOnBambu: (@MainActor (URL, String) -> Void)? = nil
 
+    /// Puts it on the printer's SD card, to be started on the printer; the file as for printOnBambu.
+    @Entry public var sendToCard: (@MainActor (URL, String) -> Void)? = nil
+
     /// Keeps a sliced plate for PrintDeck's queue. Tells what went wrong, or nil.
     @Entry public var savePrint: (@MainActor (URL, String) async -> String?)? = nil
 

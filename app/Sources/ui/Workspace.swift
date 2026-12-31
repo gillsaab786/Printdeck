@@ -155,6 +155,8 @@ struct Workspace: View {
                 }
             }
         }
+        // PrintDeck: it goes on whichever page shows.
+        .overlay(alignment: .top) { CardSendBanner().padding(.top, 8) }
         // PlaterDropTarget::OnDropFiles(): documents another app drags onto the window (split
         // screen, a desktop mode) load as load_files() loads them, on the Prepare tab
         // (select_tab(tp3DEditor)); the 3D view takes a drop on itself where it lands.

@@ -699,11 +699,17 @@ public struct PrintsTab: View {
         .listRowBackground(PrintLANTheme.surface)
     }
 
+    private func sendToCard(_ prints: [SavedPrint]) {
+        BambuHub.shared.card.send(prints.map { CardSender.Item(file: PrintLibrary.file($0.id), name: $0.name, retained: nil) })
+        chosen = []
+    }
+
     @ViewBuilder
     private func menu(_ print: SavedPrint) -> some View {
         if library.run == nil {
             Button { starting = [print.id] } label: { Label("Print now", systemImage: "play") }
         }
+        Button { sendToCard([print]) } label: { Label("Send to SD card", systemImage: "sdcard") }
         if print.remaining {
             // One line that keeps the menu open, so several taps count up.
             ControlGroup {
@@ -751,10 +757,19 @@ public struct PrintsTab: View {
         let prints = picked.isEmpty ? remaining : picked
         let minutes = PrintLibrary.minutes(prints)
         let what = picked.isEmpty ? (prints.count == 1 ? "Print" : "Print all \(prints.count)") : "Print \(prints.count) selected"
-        return Button { starting = Set(prints.map(\.id)) } label: {
-            Label(minutes > 0 ? "\(what) · \(PrintTime.text(minutes))" : what, systemImage: "play.fill")
+        return HStack(spacing: 10) {
+            // Without a print, for those selected.
+            if !picked.isEmpty {
+                Button { sendToCard(prints) } label: { Image(systemName: "sdcard").font(.title3.weight(.semibold)).frame(width: 50, height: 50) }
+                    .buttonStyle(.plain)
+                    .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel("Send to SD card")
+            }
+            Button { starting = Set(prints.map(\.id)) } label: {
+                Label(minutes > 0 ? "\(what) · \(PrintTime.text(minutes))" : what, systemImage: "play.fill")
+            }
+            .buttonStyle(PrintLANPrimaryButton())
         }
-        .buttonStyle(PrintLANPrimaryButton())
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
     }

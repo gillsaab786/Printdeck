@@ -144,6 +144,7 @@ struct WidgetLooks: View {
         await project(check)
         plan(check)
         together(check)
+        await card(check)
         widget(check)
         let text = failures.isEmpty ? "PASSED" : "FAILED: " + failures.joined(separator: ", ")
         try? text.write(to: URL.documentsDirectory.appending(path: "selftest.txt"), atomically: true, encoding: .utf8)
@@ -333,6 +334,25 @@ struct WidgetLooks: View {
             check(Library(hub: .shared).prints == library.prints && Library(hub: .shared).folders == library.folders, "the lists of 1.2.0")
             try? now.write(to: index)
         }
+    }
+
+    /// Names on the SD card, and a send that cannot reach a printer.
+    private static func card(_ check: (Bool, String) -> Void) async {
+        let date = Date(timeIntervalSince1970: 1_798_700_000)
+        let first = CardSender.cardName("Window vent – P1 (port).gcode.3mf", at: date)
+        check(first.hasPrefix("Window-vent-P1-port-") && first.hasSuffix(".gcode.3mf"), "the name on the card: \(first)")
+        check(first.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == ".") }, "plain letters")
+        check(CardSender.cardName("Window vent – P1 (port)", at: date, taken: [first]) != first, "none takes another's place")
+        check(CardSender.cardName("印刷", at: date).hasPrefix("Print-"), "a name without letters")
+        check(BambuHub.widgetTitle(first) == "Window-vent-P1-port", "the title without the time")
+        let sender = BambuHub.shared.card
+        let none = URL.temporaryDirectory.appending(path: "none.gcode.3mf")
+        sender.send([CardSender.Item(file: none, name: "None", retained: nil)])
+        for _ in 0..<50 where sender.active { try? await Task.sleep(for: .milliseconds(100)) }
+        if case .failed = sender.stage { check(sender.items.count == 1, "kept to try again") } else { check(false, "a file that is not there") }
+        check(BambuHub.shared.job == nil && BambuHub.shared.connection.uploadingJobID == nil, "nothing left to print")
+        sender.dismiss()
+        check(sender.stage == nil && sender.items.isEmpty, "closed")
     }
 
     /// Which parts share a plate, and how the colours move with the picking.

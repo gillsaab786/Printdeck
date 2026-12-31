@@ -2642,6 +2642,30 @@ final class PrinterConnection: NSObject, ObservableObject, @preconcurrency Cocoa
         }
     }
 
+    /// PrintDeck: puts a print on the SD card for later. What the Device tab has uploaded stays as it is.
+    /// Tells what went wrong, or nil.
+    func store(_ job: PrinterJob, as name: String) async -> String? {
+        guard uploadingJobID == nil, startingJobID == nil, let endpoint else { return "The printer is busy. Try again in a moment." }
+        guard let ca = BambuResources.certificateAuthority else { return L("Het printercertificaat ontbreekt in deze build.") }
+        let progress = Progress(totalUnitCount: -1)
+        uploadProgress = progress
+        uploadingJobID = job.id
+        defer {
+            uploadingJobID = nil
+            uploadProgress = nil
+        }
+        let result = await Task.detached(priority: .userInitiated) {
+            Result {
+                try FTPSBridge.upload(file: job.file, name: name, host: endpoint.host,
+                                      serial: endpoint.serial, code: endpoint.code, ca: ca, progress: progress)
+            }
+        }.value
+        switch result {
+        case .success: return nil
+        case .failure(let error): return L(error.localizedDescription) + " Check that an SD card is in the printer and has room."
+        }
+    }
+
     func usesPrinterCopy(_ job: PrinterJob) -> Bool {
         guard uploadedJobID == job.id, let copy = job.printerCopy else { return false }
         return copy.serial == deviceSerial && copy.path == uploadedName

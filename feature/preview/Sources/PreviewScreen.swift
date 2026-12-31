@@ -317,6 +317,8 @@ struct PreviewScreen: View {
     /// A Bambu Lab plate goes to the printer once the slice's warnings are closed.
     @State private var bambuAfterWarnings = false
     @State private var preparingBambu = false
+    /// It goes to the SD card, not to print.
+    @State private var bambuToCard = false
     // Plater::export_gcode() and Plater::send_gcode(): a template that could
     // not name the file shows its error, and nothing is saved or sent.
     @State private var nameError: String?
@@ -359,6 +361,7 @@ struct PreviewScreen: View {
     @Environment(\.documentReference) private var documentReference
     @Environment(\.printOnBambu) private var printOnBambu
     @Environment(\.savePrint) private var savePrint
+    @Environment(\.sendToCard) private var sendToCard
     @Environment(\.plateSetupRow) private var plateSetupRow
     /// "Saved" stands on the button for a moment.
     @State private var printSaved = false
@@ -476,6 +479,11 @@ struct PreviewScreen: View {
     /// A Bambu Lab printer without a print host: the plate's sliced file, the one "Export plate
     /// sliced file" writes, goes to the Device tab, which uploads it and starts the print.
     private func sendToBambu() {
+        if bambuToCard {
+            bambuToCard = false
+            exportForBambu { file, name in sendToCard?(file, name) }
+            return
+        }
         guard let printOnBambu else { return }
         exportForBambu { file, name in
             printOnBambu(file, name)
@@ -515,6 +523,46 @@ struct PreviewScreen: View {
             }
         }
     }
+
+    private var shareGcodeButton: some View {
+        // Android's share sheet, the phone's way of handing the file to another app; iOS's share glyph.
+        OrcaIconButton(
+            image: Image(systemName: "square.and.arrow.up"),
+            contentDescription: CoreUIStrings.share,
+            onClick: {
+                Task { @MainActor in
+                    if let document = await onShareGcode() { shareDocument(document, mimeType: gcodeMimeType) }
+                }
+            },
+            enabled: sliceValid
+        )
+    }
+
+    /// PrintDeck, for a Bambu Lab printer on the network.
+    private var bambuButtons: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                OrcaButton("Send to SD card", onClick: {
+                    sendingAll = false
+                    bambuToCard = true
+                    send()
+                }, enabled: printPlateEnabled && !preparingBambu)
+                    .orcaButtonFillsWidth()
+                OrcaButton("Print", onClick: {
+                    sendingAll = false
+                    bambuToCard = false
+                    send()
+                }, enabled: printPlateEnabled && !preparingBambu)
+                    .orcaButtonFillsWidth()
+            }
+            HStack(spacing: 0) {
+                saveButton
+                shareGcodeButton
+            }
+        }
+    }
+
+    private var forBambu: Bool { state.bambuVendor && !state.canSendGcode && savePrint != nil && sendToCard != nil }
 
     private var saveButton: some View {
         OrcaButton(printSaved ? "Saved ✓" : "Save to Prints", onClick: { saveForLater() }, enabled: printPlateEnabled && !preparingBambu)
@@ -763,6 +811,10 @@ struct PreviewScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+        } else if forBambu {
+            bambuButtons
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
         } else {
             HStack(alignment: .center, spacing: 0) {
                 printButtons
@@ -837,17 +889,7 @@ struct PreviewScreen: View {
             PrintHostQueueButton(jobs: uploadJobs, onClick: { queueShown = true })
                 .padding(.leading, 4)
         }
-        // Android's share sheet, the phone's way of handing the file to another app; iOS's share glyph.
-        OrcaIconButton(
-            image: Image(systemName: "square.and.arrow.up"),
-            contentDescription: CoreUIStrings.share,
-            onClick: {
-                Task { @MainActor in
-                    if let document = await onShareGcode() { shareDocument(document, mimeType: gcodeMimeType) }
-                }
-            },
-            enabled: sliceValid
-        )
+        shareGcodeButton
         .padding(.leading, 4)
     }
 
@@ -1244,7 +1286,7 @@ struct PreviewScreen: View {
                 SlicedInfo(result: result)
                 // PrintHost::upload: the G-code goes to a printer of the user.
                 HStack(alignment: .center, spacing: 8) {
-                    if state.bambuVendor, !state.canSendGcode, savePrint != nil { saveButton }
+                    if forBambu { bambuButtons } else {
                     OrcaButton(
                         CoreUIStrings.printerHostSend,
                         onClick: {
@@ -1254,6 +1296,7 @@ struct PreviewScreen: View {
                         enabled: printPlateEnabled
                     )
                     .orcaButtonFillsWidth()
+                    }
                     if !uploadJobs.isEmpty {
                         PrintHostQueueButton(jobs: uploadJobs, onClick: { queueShown = true })
                             .padding(.leading, 4)
