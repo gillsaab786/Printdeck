@@ -502,7 +502,7 @@ public struct PrintsTab: View {
             if tooMany {
                 VStack(spacing: 2) {
                     Label("Too many for one plate", systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(.orange)
-                    Text("Untick the parts with another colour").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+                    Text("Untick parts with another colour or none").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
                 }
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
