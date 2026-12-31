@@ -27,6 +27,8 @@ public struct PrintsTab: View {
     @Environment(\.scenePhase) private var scenePhase
     private let onOpenDevice: () -> Void
     private let settings: PrintSettings?
+    private let setup: PlateSetup?
+    private let onChangeSetup: () -> Void
     private let bed: PlateBed?
     private let size: (URL) async -> [Double]?
     private let fits: ([URL]) async -> Bool?
@@ -36,6 +38,7 @@ public struct PrintsTab: View {
     private let onOpenArchive: ([URL]) -> Void
 
     /// - settings: the print settings now chosen; nil before there are any.
+    /// - setup: the filament and print order selected; onChangeSetup leads to where they are changed.
     /// - bed: the printer's plate.
     /// - size: width, depth and height of a file of the app; nil when it cannot be read.
     /// - fits: whether the slicer arranges files of the app on one plate; nil when it did not find out.
@@ -45,12 +48,15 @@ public struct PrintsTab: View {
     ///   with the second slices it at once.
     /// - onOpenArchive: shows what is in a ZIP archive.
     public init(onOpenDevice: @escaping () -> Void, settings: PrintSettings? = nil,
+                setup: PlateSetup? = nil, onChangeSetup: @escaping () -> Void = {},
                 bed: PlateBed? = nil, size: @escaping (URL) async -> [Double]? = { _ in nil }, fits: @escaping ([URL]) async -> Bool? = { _ in nil },
                 estimate: @escaping (URL, @escaping @Sendable (Double) -> Void) async -> EstimateResult = { _, _ in .cancelled },
                 plateInUse: @escaping () -> Bool = { false },
                 onPrepare: @escaping ([URL], Bool, Bool) -> Void = { _, _, _ in }, onOpenArchive: @escaping ([URL]) -> Void = { _ in }) {
         self.onOpenDevice = onOpenDevice
         self.settings = settings
+        self.setup = setup
+        self.onChangeSetup = onChangeSetup
         self.bed = bed
         self.size = size
         self.fits = fits
@@ -77,9 +83,39 @@ public struct PrintsTab: View {
     private var printed: [SavedPrint] { library.printed.filter { folder == nil || $0.folder == folder } }
     private var picked: [SavedPrint] { remaining.filter { chosen.contains($0.id) } }
 
+    // In pieces, which the compiler checks one by one.
     public var body: some View {
-        let plan = plan
-        return NavigationStack {
+        asksPrints(asksModels(page(plan)))
+        .sheet(isPresented: $planning) {
+            PrintPlanner(library: library, connection: connection, prints: remaining) { chosen = $0 }
+                .environment(\.printLANAccent, accent)
+                .tint(accent.tint)
+        }
+        // Its own view: two alerts on one view would hide each other.
+        .background {
+            Color.clear.alert(namingTitle, isPresented: Binding(
+                get: { naming != nil }, set: { if !$0 { naming = nil } }
+            ), presenting: naming) { naming in
+                TextField("Name", text: $folderName)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") { name(naming) }
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let files) = result else { return }
+            Task { await take(files) }
+        }
+        .background {
+            Color.clear.alert("PrintDeck", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(library.problem ?? "")
+            }
+        }
+    }
+
+    private func page(_ plan: PlatePlan) -> some View {
+        NavigationStack {
             List {
                 if let run = library.run {
                     Section { RunCard(library: library, run: run, status: connection.status, onOpenDevice: onOpenDevice) }
@@ -116,6 +152,10 @@ public struct PrintsTab: View {
             if let opening = library.opening { folder = opening }
             library.opening = nil
         }
+    }
+
+    private func asksModels(_ page: some View) -> some View {
+        page
         .confirmationDialog("The plate in Prepare isn’t empty", isPresented: Binding(
             get: { preparing != nil }, set: { if !$0 { preparing = nil } }
         ), titleVisibility: .visible, presenting: preparing) { wanted in
@@ -135,6 +175,10 @@ public struct PrintsTab: View {
             Button("Delete the folder and everything in it", role: .destructive) { delete(item, all: true) }
             Button("Delete the folder, keep what’s in it") { delete(item, all: false) }
         }
+    }
+
+    private func asksPrints(_ page: some View) -> some View {
+        page
         .confirmationDialog("Is the plate empty?", isPresented: Binding(
             get: { starting != nil }, set: { if !$0 { starting = nil } }
         ), titleVisibility: .visible, presenting: starting) { ids in
@@ -156,32 +200,6 @@ public struct PrintsTab: View {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) {}
             Button("Save") { library.rename(print.id, to: newName) }
-        }
-        .sheet(isPresented: $planning) {
-            PrintPlanner(library: library, connection: connection, prints: remaining) { chosen = $0 }
-                .environment(\.printLANAccent, accent)
-                .tint(accent.tint)
-        }
-        // Its own view: two alerts on one view would hide each other.
-        .background {
-            Color.clear.alert(namingTitle, isPresented: Binding(
-                get: { naming != nil }, set: { if !$0 { naming = nil } }
-            ), presenting: naming) { naming in
-                TextField("Name", text: $folderName)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { name(naming) }
-            }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let files) = result else { return }
-            Task { await take(files) }
-        }
-        .background {
-            Color.clear.alert("PrintDeck", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(library.problem ?? "")
-            }
         }
     }
 
@@ -581,6 +599,9 @@ public struct PrintsTab: View {
             }
             if let settings, models.contains(where: \.estimable) { totalRow(settings) }
             platesRow(plan)
+            if let setup, !models.isEmpty {
+                PlateSetupRow(setup, onChange: onChangeSetup).listRowBackground(PrintLANTheme.surface)
+            }
             let unsliced = models.filter { $0.sliced == 0 }
             if folder != nil, unsliced.count > 1 {
                 Button { ask(unsliced) } label: { Label("Open all \(unsliced.count) in Prepare", systemImage: "cube") }

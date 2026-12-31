@@ -8,4 +8,7 @@ extension EnvironmentValues {
 
     /// Keeps a sliced plate for PrintDeck's queue. Tells what went wrong, or nil.
     @Entry public var savePrint: (@MainActor (URL, String) async -> String?)? = nil
+
+    /// PrintDeck: the filament and print order, shown over the print buttons.
+    @Entry public var plateSetupRow: AnyView? = nil
 }

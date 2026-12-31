@@ -359,6 +359,7 @@ struct PreviewScreen: View {
     @Environment(\.documentReference) private var documentReference
     @Environment(\.printOnBambu) private var printOnBambu
     @Environment(\.savePrint) private var savePrint
+    @Environment(\.plateSetupRow) private var plateSetupRow
     /// "Saved" stands on the button for a moment.
     @State private var printSaved = false
     @State private var saveProblem: String?
@@ -735,6 +736,7 @@ struct PreviewScreen: View {
     @ViewBuilder
     private var printActions: some View {
         let colors = theme.colors
+        if let plateSetupRow { plateSetupRow.padding(.horizontal, 16).padding(.top, 8) }
         // PrintHost::upload: the sliced plate goes to a printer of the
         // user, which the desktop app sends from its sidebar.
         // A code changed on the slider makes the slice invalid

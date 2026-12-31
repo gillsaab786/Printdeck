@@ -37,6 +37,7 @@ struct Page: View {
                 PrintDeckSettings(onOpenSlicerPreferences: {}, onOpenPrinterSetup: {}, onOpenProject: {}, onOpenAbout: {})
             } else if tab == 5 {
                 PrintsTab(onOpenDevice: {}, settings: PrintSettings(printer: "A1", process: "0.20mm Standard @BBL A1", filament: "Bambu PETG Basic @BBL A1", plate: "PEI"),
+                          setup: PlateSetup(filaments: [PlateSetup.Filament(name: "Bambu PLA Basic @BBL A1", color: "#FF6A13")], byObject: false),
                           bed: PlateBed(width: 256, depth: 256, height: 256, gap: 5, turns: false),
                           size: { file in file.lastPathComponent.hasPrefix("P1") ? [60, 60, 4] : [80, 40, 4] }, fits: { _ in true },
                           estimate: { _, progress in

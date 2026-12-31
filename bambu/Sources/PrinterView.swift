@@ -1079,6 +1079,9 @@ struct PrinterView: View {
 
     @ViewBuilder
     private func filamentControls(_ job: PrinterJob) -> some View {
+        if let order = job.processSettings["print_sequence"] {
+            LabeledContent("Print order", value: PlateSetup.order(byObject: order == "by object"))
+        }
         if connection.nozzleCheck(for: job) == .unknown {
             Toggle(L("De gemonteerde nozzlemaat komt overeen met dit printpakket"), isOn: $nozzleConfirmed)
         }

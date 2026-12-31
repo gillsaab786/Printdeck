@@ -468,6 +468,7 @@ struct Workspace: View {
                     onOpenPrepare: { showTab(.prepare) },
                     onOpenSetting: onOpenSetting
                 )
+                .environment(\.plateSetupRow, shell.plate.bambuPrinter ? shell.plate.setup.map { AnyView(PlateSetupRow($0)) } : nil)
             } else {
                 TabPlaceholder(tab: tab)
             }
@@ -482,6 +483,11 @@ struct Workspace: View {
                 PrintsTab(
                     onOpenDevice: { showTab(.device) },
                     settings: shell.plate.printSettings,
+                    setup: shell.plate.setup,
+                    onChangeSetup: {
+                        showTab(.prepare)
+                        showSidebar(true)
+                    },
                     bed: shell.plate.bed,
                     size: { [container] file in
                         await container.size(file).map { [$0.widthMillimeters, $0.depthMillimeters, $0.heightMillimeters] }

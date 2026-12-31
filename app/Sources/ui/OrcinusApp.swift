@@ -345,6 +345,8 @@ struct ShellPlate: Equatable, Sendable {
     var printSettings: PrintSettings?
     /// PrintDeck: the plate the saved models are shared out over.
     var bed: PlateBed?
+    /// PrintDeck: the filaments and the print order selected.
+    var setup: PlateSetup?
 
     init(_ plate: PlateState) {
         printSettings = plate.profiles.map { profiles in
@@ -353,11 +355,19 @@ struct ShellPlate: Equatable, Sendable {
                 filament: profiles.filament.value, plate: plate.presets?.bedType ?? ""
             )
         }
+        // The plate's own order goes before the process's.
+        let byObject = plate.plateSettings.plateSettingsChoice().printSequence.map { $0 == "by object" } ?? (plate.presets?.sequentialPrint == true)
+        setup = plate.profiles.map { profiles in
+            let colors = plate.presets?.filamentColors ?? []
+            return PlateSetup(filaments: profiles.allFilaments.enumerated().map { index, filament in
+                PlateSetup.Filament(name: filament.value, color: colors.indices.contains(index) ? colors[index] : "")
+            }, byObject: byObject)
+        }
         let area = plate.plate?.geometry.printableArea ?? []
         if let left = area.map(\.x).min(), let right = area.map(\.x).max(), let front = area.map(\.y).min(), let back = area.map(\.y).max() {
             let arrange = plate.currentArrangeSettings
             bed = PlateBed(width: Double(right - left), depth: Double(back - front), height: plate.plate?.geometry.printableHeight ?? 0,
-                           gap: arrange.distance > 0 ? arrange.distance : 5, turns: arrange.enableRotation)
+                           gap: arrange.distance > 0 ? Double(arrange.distance) : byObject ? 40 : 5, turns: arrange.enableRotation, byObject: byObject)
         }
         bambuPrinter = plate.presets?.plateBedTypeSelectable ?? true
         setupRequired = plate.presets?.setupRequired

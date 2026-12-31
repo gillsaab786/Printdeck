@@ -9,13 +9,16 @@ public struct PlateBed: Hashable, Sendable {
     public var gap: Double
     /// The slicer may turn parts to fit more.
     public var turns: Bool
+    /// Parts print one after another, which needs room for the print head between them.
+    public var byObject: Bool
 
-    public init(width: Double, depth: Double, height: Double, gap: Double, turns: Bool) {
+    public init(width: Double, depth: Double, height: Double, gap: Double, turns: Bool, byObject: Bool = false) {
         self.width = width
         self.depth = depth
         self.height = height
         self.gap = gap
         self.turns = turns
+        self.byObject = byObject
     }
 }
 

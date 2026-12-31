@@ -156,6 +156,7 @@ final class PhoneLayoutTests: XCTestCase {
         Thread.sleep(forTimeInterval: 12)
         picture("l-sliced")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Conflicts'")).firstMatch.exists, "The parts lie apart")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Layer by layer'")).firstMatch.exists, "The filament and order")
         save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         Thread.sleep(forTimeInterval: 6)
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Prints' AND NOT (label CONTAINS 'Save')")).firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()

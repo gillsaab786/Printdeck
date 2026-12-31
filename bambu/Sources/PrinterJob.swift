@@ -258,7 +258,7 @@ struct PrinterJob: Identifiable, Sendable {
 
         let configLines = String(decoding: header, as: UTF8.self).split(whereSeparator: \.isNewline)
         let configuredKeys: Set<String> = ["layer_height", "wall_loops", "sparse_infill_density",
-                                            "enable_support", "support_type", "brim_type", "curr_bed_type"]
+                                            "enable_support", "support_type", "brim_type", "curr_bed_type", "print_sequence"]
         var effectiveSettings: [String: String] = [:]
         for line in configLines.prefix(while: { !$0.contains("CONFIG_BLOCK_END") }) where line.hasPrefix("; ") {
             guard let separator = line.range(of: " = ") else { continue }
