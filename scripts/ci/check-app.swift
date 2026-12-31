@@ -346,11 +346,14 @@ struct WidgetLooks: View {
         // Large, large, and three small ones of which each large one takes some.
         let a = part(230, 150), b = part(230, 150), c = part(100, 90), d = part(60, 60), e = part(80, 40)
         let parts = [a, b, c, d, e]
-        func plan(_ picked: [PlatePart], _ answers: FitAnswers = FitAnswers(), _ parts: [PlatePart]) -> PlatePlan {
-            PlatePlan(parts, picked: Set(picked.map(\.id)), bed: bed, answers: answers)
+        func plan(_ picked: [PlatePart], _ answers: FitAnswers, _ parts: [PlatePart]) -> PlatePlan {
+            let ids: [UUID] = picked.map { $0.id }
+            return PlatePlan(parts, picked: Set(ids), bed: bed, answers: answers)
         }
-        let base = plan([], FitAnswers(), parts)
-        check(base.plates.count == 2 && base.plate(of: a.id) != base.plate(of: b.id) && base.plates.flatMap(\.parts).count == 5, "two plates")
+        let base: PlatePlan = plan([], FitAnswers(), parts)
+        let placed: Int = base.plates.reduce(0) { $0 + $1.parts.count }
+        check(base.plates.count == 2, "two plates")
+        check(placed == 5 && base.plate(of: a.id) != base.plate(of: b.id), "a large one on each")
         check(base.plate(of: a.id)?.colour == 0, "the first is red")
         // b with all the small ones: a is left alone, without a colour.
         let picked = plan([b, c, d], FitAnswers(), parts)
@@ -361,7 +364,7 @@ struct WidgetLooks: View {
         check(plan([a, b], FitAnswers(), parts).pickedFit != true, "two large ones")
         // The slicer has the last word.
         var answers = FitAnswers()
-        check(base.question != nil && !base.plates.allSatisfy(\.sure), "asks the slicer")
+        check(base.question != nil && base.plates.contains { !$0.sure }, "asks the slicer")
         answers.told([a.id, c.id], false)
         let told = plan([], answers, parts)
         check(told.plate(of: a.id)?.parts.contains(c.id) == false && answers.fits([a.id, c.id, d.id]) == false, "what does not fit is parted")
@@ -381,12 +384,17 @@ struct WidgetLooks: View {
             }
             check(asked < 70 && plan([], answers, parts).question == nil, "the questions end after \(asked)")
         }
-        let many = (0..<30).map { part(Double(40 + $0 * 5), Double(30 + $0 * 4)) }
+        let many: [PlatePart] = (0..<30).map { (index: Int) -> PlatePart in
+            let step = Double(index)
+            return part(40 + step * 5, 30 + step * 4)
+        }
         let start = Date()
         let shared = plan([], FitAnswers(), many)
         let took = Date().timeIntervalSince(start)
-        check(Set(shared.plates.flatMap(\.parts)).count == 30 && took < 0.5, "thirty parts in \(took) s")
-        check(Set(shared.plates.compactMap(\.colour)).count == shared.plates.compactMap(\.colour).count, "a number for each plate")
+        let all: [UUID] = shared.plates.flatMap { $0.parts }
+        let colours: [Int] = shared.plates.compactMap { $0.colour }
+        check(Set(all).count == 30 && took < 0.5, "thirty parts in \(took) s")
+        check(Set(colours).count == colours.count, "a number for each plate")
     }
 
     private static func plan(_ check: (Bool, String) -> Void) {
