@@ -178,6 +178,93 @@ final class PhoneLayoutTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    /// Names changed and things deleted, by every way there is, while the times are still being worked out.
+    @MainActor
+    func testEdit() {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchArguments = ["-OrcinusOpen", Fixtures.path("tests/project/Window_vent-9.zip")]
+        app.launch()
+        func picture(_ name: String) {
+            Thread.sleep(forTimeInterval: 1)
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.drawnScreenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let title = app.staticTexts["Archive preview"]
+        for _ in 0..<40 where !title.exists {
+            if app.alerts.buttons["No"].exists { app.alerts.buttons["No"].tap() }
+            chooseA1(app, { _ in })
+            _ = title.waitForExistence(timeout: 3)
+        }
+        app.buttons["Save"].firstMatch.tap()
+        let saved = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Saved in Prints'")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 20))
+        saved.tap()
+        Thread.sleep(forTimeInterval: 3)
+        func tap(_ element: XCUIElement, _ what: String) {
+            guard element.waitForExistence(timeout: 6) else {
+                picture("missing-" + what)
+                return XCTFail("\(what) is missing")
+            }
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            Thread.sleep(forTimeInterval: 1.2)
+        }
+        func type(_ text: String, _ shot: String) {
+            let field = app.textFields.firstMatch
+            guard field.waitForExistence(timeout: 6) else {
+                picture("missing-field-" + shot)
+                return XCTFail("No field: \(shot)")
+            }
+            XCTAssertNotEqual(field.value as? String, "Name", "It starts with the name it has: \(shot)")
+            picture(shot)
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + text)
+            picture(shot + "-typed")
+            tap(app.buttons["Save"].firstMatch, "save " + shot)
+        }
+        func gone(_ name: String) {
+            Thread.sleep(forTimeInterval: 1.5)
+            XCTAssertFalse(app.buttons["Select " + name].exists, "\(name) is gone")
+        }
+        tap(app.buttons["More for P1 port tile"].firstMatch, "menu")
+        picture("n-menu")
+        tap(app.buttons["Rename"].firstMatch, "rename")
+        type("Left tile", "n-rename")
+        XCTAssertTrue(app.buttons["Select Left tile"].waitForExistence(timeout: 5), "The part has its new name")
+        // By a long press.
+        app.staticTexts["Left tile"].firstMatch.press(forDuration: 1.2)
+        tap(app.buttons["Rename"].firstMatch, "rename by a long press")
+        type("Right tile", "n-long")
+        XCTAssertTrue(app.buttons["Select Right tile"].waitForExistence(timeout: 5), "And another")
+        picture("n-renamed")
+        tap(app.buttons["More for P2 tile 200"].firstMatch, "menu of the second")
+        tap(app.buttons["Delete"].firstMatch, "delete")
+        picture("n-delete")
+        tap(app.buttons["Delete"].firstMatch, "delete, sure")
+        gone("P2 tile 200")
+        picture("n-deleted")
+        app.staticTexts["Right tile"].firstMatch.swipeLeft()
+        picture("n-swipe")
+        tap(app.buttons["Delete"].firstMatch, "delete by a swipe")
+        picture("n-swipe-ask")
+        tap(app.buttons["Delete"].firstMatch, "delete by a swipe, sure")
+        gone("Right tile")
+        picture("n-swiped")
+        tap(app.buttons["More for Window vent PETG"].firstMatch, "menu of the folder")
+        tap(app.buttons["Rename folder"].firstMatch, "rename the folder")
+        type("Avalon vent", "n-folder")
+        XCTAssertTrue(app.buttons["More for Avalon vent"].waitForExistence(timeout: 5), "The folder has its new name")
+        picture("n-folder-renamed")
+        tap(app.buttons["More for Avalon vent"].firstMatch, "menu of the folder again")
+        tap(app.buttons["Delete folder"].firstMatch, "delete the folder")
+        picture("n-folder-delete")
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS 'everything in it'")).firstMatch, "with all in it")
+        gone("P4 frame")
+        picture("n-folder-deleted")
+    }
+
     @MainActor
     private func chooseA1(_ app: XCUIApplication, _ picture: (String) -> Void) {
         guard app.navigationBars["Printer Selection"].waitForExistence(timeout: 30) else { return }
