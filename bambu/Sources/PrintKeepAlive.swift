@@ -194,7 +194,7 @@ final class PrintKeepAlive: NSObject, ObservableObject {
         guard let location else { return }
         switch location.authorizationStatus {
         case .denied, .restricted:
-            problem = "Location is off for PrintDeck (iPhone Settings › PrintDeck › Location)."
+            problem = "Location is off for 3D Pro (iPhone Settings › 3D Pro › Location)."
         case .notDetermined:
             location.requestAlwaysAuthorization()
         default:

@@ -50,7 +50,7 @@ public struct PlateSetupRow: View {
         HStack(spacing: 12) {
             HStack(spacing: -8) {
                 ForEach(Array(setup.filaments.prefix(3).enumerated()), id: \.offset) { _, filament in
-                    Circle().fill(Self.color(filament.color))
+                    Circle().fill(Self.color(filament.color) ?? .gray)
                         .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
                         .frame(width: 22, height: 22)
                 }
@@ -78,8 +78,8 @@ public struct PlateSetupRow: View {
         return names.isEmpty ? "No filament selected" : names.count > 2 ? "\(names[0]) and \(names.count - 1) more" : names.joined(separator: " + ")
     }
 
-    private static func color(_ hex: String) -> Color {
-        guard let value = UInt32(hex.drop { $0 == "#" }.prefix(6), radix: 16) else { return .gray }
+    static func color(_ hex: String) -> Color? {
+        guard let value = UInt32(hex.drop { $0 == "#" }.prefix(6), radix: 16), !hex.isEmpty else { return nil }
         return Color(red: Double(value >> 16 & 255) / 255, green: Double(value >> 8 & 255) / 255, blue: Double(value & 255) / 255)
     }
 }

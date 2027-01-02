@@ -125,8 +125,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.gillsaab.printdeck
         # The Android version's orcinus.versionName and orcinus.versionCode
         # (gradle.properties), which the port follows.
-        MARKETING_VERSION: "1.6.0"
-        CURRENT_PROJECT_VERSION: "12"
+        MARKETING_VERSION: "1.7.0"
+        CURRENT_PROJECT_VERSION: "13"
         # The public repository with the source code of this build, which the
         # About page shows (app/Info.plist's OrcinusSourceURL): the Android
         # version's orcinus.sourceUrl. The GNU AGPL obliges whoever distributes
@@ -149,7 +149,7 @@ targets:
         # it: a large multicolour print takes over 2 GB to slice.
         CODE_SIGN_ENTITLEMENTS: app/Orcinus.entitlements
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: PrintDeck
+        INFOPLIST_KEY_CFBundleDisplayName: 3D Pro
         # Light status bar icons over OrcaSlicer's dark tab bar and page bars,
         # as the Android version's SystemBarStyle.dark. app/Info.plist holds the
         # keys Xcode has no build settings for; it adds them to the generated ones.
@@ -245,8 +245,8 @@ targets:
         SWIFT_VERSION: "5.0"
         PRODUCT_BUNDLE_IDENTIFIER: com.gillsaab.printdeck.bambuprint
         GENERATE_INFOPLIST_FILE: YES
-        MARKETING_VERSION: "1.6.0"
-        CURRENT_PROJECT_VERSION: "12"
+        MARKETING_VERSION: "1.7.0"
+        CURRENT_PROJECT_VERSION: "13"
         DEFINES_MODULE: YES
         ENABLE_DEBUG_DYLIB: NO
         CLANG_CXX_LANGUAGE_STANDARD: c++20
@@ -270,8 +270,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.gillsaab.printdeck.live
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: widget/Info.plist
-        INFOPLIST_KEY_CFBundleDisplayName: PrintDeck
-        MARKETING_VERSION: "1.6.0"
-        CURRENT_PROJECT_VERSION: "12"
+        INFOPLIST_KEY_CFBundleDisplayName: 3D Pro
+        MARKETING_VERSION: "1.7.0"
+        CURRENT_PROJECT_VERSION: "13"
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES

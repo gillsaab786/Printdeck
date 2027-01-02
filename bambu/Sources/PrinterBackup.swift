@@ -61,9 +61,9 @@ struct PrinterBackup: Codable {
 
         var errorDescription: String? {
             switch self {
-            case .notABackup: "This file isn’t a PrintDeck backup."
-            case .tooNew: "This backup comes from a newer PrintDeck. Update the app first."
-            case .tooLarge: "This file is too large to be a PrintDeck backup."
+            case .notABackup: "This file isn’t a 3D Pro backup."
+            case .tooNew: "This backup comes from a newer 3D Pro. Update the app first."
+            case .tooLarge: "This file is too large to be a 3D Pro backup."
             }
         }
     }

@@ -1,4 +1,4 @@
-# PrintDeck
+# 3D Pro
 
 An iPhone app for a Bambu Lab printer on the home network. It slices models on the phone with
 OrcaSlicer's own engine and its full settings, sends the plate to the printer, starts it, and
@@ -10,7 +10,7 @@ For personal use. Not made or endorsed by Bambu Lab or OrcaSlicer.
 
 1. **Actions → Build iPhone app** builds on every push to `main`. The first build compiles the
    whole slicing engine and is slow; later ones reuse it.
-2. Download `PrintDeck.ipa` from **Releases → latest**.
+2. Download `3D-Pro.ipa` from **Releases → latest**.
 3. Install it with Sideloadly. Leave **Remove app extensions** off: the Dynamic Island is one.
 
 ## Connect the printer (A1)

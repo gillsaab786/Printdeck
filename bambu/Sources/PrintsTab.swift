@@ -1,36 +1,43 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Prints tab: the saved prints to choose from, put in order and print one after another,
-/// and the ones that are done.
+/// What the page works out is told by this alone, so that a percent more does not draw the page anew
+/// under an open menu.
+@MainActor
+final class WorkingOut: ObservableObject {
+    @Published var model: UUID?
+    @Published var done = 0.0
+}
+
+/// The Prints tab: what to print next, the saved parts and prints by their folders, and what is printed.
 public struct PrintsTab: View {
     @ObservedObject private var library = BambuHub.shared.library
-    @ObservedObject private var connection = BambuHub.shared.connection
+    /// Not observed here: the printer reports each second, and a page drawn anew closes its menus.
+    private let connection = BambuHub.shared.connection
     @AppStorage(PrintLANAccent.key) private var accent: PrintLANAccent = .cyanogen
+    @State private var page = PrintsPage.all
+    /// How far the list stands to the side, under the finger or springing back.
+    @State private var aside: CGFloat = 0
     @State private var chosen: Set<UUID> = []
+    @State private var chosenModels: Set<UUID> = []
     @State private var starting: Set<UUID>?
-    @State private var deleting: SavedPrint?
-    @State private var renaming: SavedPrint?
-    @State private var newName = ""
     @State private var importing = false
-    /// The folder shown; nil for every print.
-    @State private var folder: UUID?
-    @State private var naming: FolderNaming?
-    @State private var folderName = ""
+    @State private var naming: Naming?
+    @State private var deleting: Deleting?
     @State private var planning = false
     @State private var preparing: Preparing?
-    @State private var chosenModels: Set<UUID> = []
-    @State private var deletingModel: SavedModel?
-    @State private var deletingFolder: PrintFolder?
     /// The model being sliced to find out its time, and how far that is.
-    @State private var working: (id: UUID, done: Double)?
+    @State private var working = WorkingOut()
+    /// The settings the last slice for a time was made with.
+    @State private var settled: PrintSettings?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var still
     private let onOpenDevice: () -> Void
     private let settings: PrintSettings?
     private let setup: PlateSetup?
     private let onChangeSetup: () -> Void
     private let bed: PlateBed?
-    private let size: (URL) async -> [Double]?
+    private let shape: (URL) async -> PartShape?
     private let fits: ([URL]) async -> Bool?
     private let estimate: (URL, @escaping @Sendable (Double) -> Void) async -> EstimateResult
     private let plateInUse: () -> Bool
@@ -40,7 +47,7 @@ public struct PrintsTab: View {
     /// - settings: the print settings now chosen; nil before there are any.
     /// - setup: the filament and print order selected; onChangeSetup leads to where they are changed.
     /// - bed: the printer's plate.
-    /// - size: width, depth and height of a file of the app; nil when it cannot be read.
+    /// - shape: the size and picture of a file of the app; nil when it cannot be read.
     /// - fits: whether the slicer arranges files of the app on one plate; nil when it did not find out.
     /// - estimate: slices a file of the app by itself with them, telling how far it is.
     /// - plateInUse: whether models stand on the plate.
@@ -49,7 +56,7 @@ public struct PrintsTab: View {
     /// - onOpenArchive: shows what is in a ZIP archive.
     public init(onOpenDevice: @escaping () -> Void, settings: PrintSettings? = nil,
                 setup: PlateSetup? = nil, onChangeSetup: @escaping () -> Void = {},
-                bed: PlateBed? = nil, size: @escaping (URL) async -> [Double]? = { _ in nil }, fits: @escaping ([URL]) async -> Bool? = { _ in nil },
+                bed: PlateBed? = nil, shape: @escaping (URL) async -> PartShape? = { _ in nil }, fits: @escaping ([URL]) async -> Bool? = { _ in nil },
                 estimate: @escaping (URL, @escaping @Sendable (Double) -> Void) async -> EstimateResult = { _, _ in .cancelled },
                 plateInUse: @escaping () -> Bool = { false },
                 onPrepare: @escaping ([URL], Bool, Bool) -> Void = { _, _, _ in }, onOpenArchive: @escaping ([URL]) -> Void = { _ in }) {
@@ -58,7 +65,7 @@ public struct PrintsTab: View {
         self.setup = setup
         self.onChangeSetup = onChangeSetup
         self.bed = bed
-        self.size = size
+        self.shape = shape
         self.fits = fits
         self.estimate = estimate
         self.plateInUse = plateInUse
@@ -66,8 +73,40 @@ public struct PrintsTab: View {
         self.onOpenArchive = onOpenArchive
     }
 
+    /// For the self-test's pictures.
+    init(page: PrintsPage, onOpenDevice: @escaping () -> Void = {}) {
+        self.init(onOpenDevice: onOpenDevice)
+        _page = State(initialValue: page)
+    }
+
     /// What a name typed in is for.
-    private enum FolderNaming { case new(print: UUID?), newFor(model: UUID), rename(UUID), renameModel(UUID) }
+    private struct Naming: Identifiable {
+        enum Use { case folder, folderFor(print: UUID), folderForModels([UUID]), renameFolder(UUID), renameModel(UUID), renamePrint(UUID) }
+
+        let id = UUID()
+        let use: Use
+        var name = ""
+
+        var title: String {
+            switch use {
+            case .folder, .folderFor, .folderForModels: "New folder"
+            case .renameFolder: "Rename folder"
+            case .renameModel, .renamePrint: "Rename"
+            }
+        }
+    }
+
+    private enum Deleting {
+        case print(SavedPrint), models([SavedModel]), folder(PrintFolder)
+
+        var title: String {
+            switch self {
+            case .print(let print): "Delete “\(print.name)”?"
+            case .models(let models): models.count == 1 ? "Delete “\(models[0].name)”?" : "Delete \(models.count) parts?"
+            case .folder(let folder): "Delete “\(folder.name)”?"
+            }
+        }
+    }
 
     /// Models on their way to a plate that has others on it.
     private struct Preparing {
@@ -75,132 +114,228 @@ public struct PrintsTab: View {
         let slice: Bool
     }
 
-    private var pickedModels: [SavedModel] { models.filter { chosenModels.contains($0.id) } }
-    private var models: [SavedModel] { library.models.filter { folder == nil || $0.folder == folder } }
-    private var nothing: Bool { library.prints.isEmpty && library.folders.isEmpty && library.models.isEmpty }
+    private var folder: UUID? { if case .folder(let id) = page { id } else { nil } }
+    private func shown(_ place: UUID?) -> Bool { folder == nil || folder == place }
 
-    private var remaining: [SavedPrint] { library.remaining.filter { folder == nil || $0.folder == folder } }
-    private var printed: [SavedPrint] { library.printed.filter { folder == nil || $0.folder == folder } }
-    private var picked: [SavedPrint] { remaining.filter { chosen.contains($0.id) } }
-
-    // In pieces, which the compiler checks one by one.
-    public var body: some View {
-        asksPrints(asksModels(page(plan)))
-        .sheet(isPresented: $planning) {
-            PrintPlanner(library: library, connection: connection, prints: remaining) { chosen = $0 }
-                .environment(\.printLANAccent, accent)
-                .tint(accent.tint)
-        }
-        // Its own view: two alerts on one view would hide each other.
-        .background {
-            Color.clear.alert(namingTitle, isPresented: Binding(
-                get: { naming != nil }, set: { if !$0 { naming = nil } }
-            ), presenting: naming) { naming in
-                TextField("Name", text: $folderName)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { name(naming) }
-            }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let files) = result else { return }
-            Task { await take(files) }
-        }
-        .background {
-            Color.clear.alert("PrintDeck", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(library.problem ?? "")
-            }
+    private var models: [SavedModel] {
+        switch page {
+        case .list: library.listed.compactMap { if case .model(let model) = $0 { model } else { nil } }
+        case .printed: []
+        default: library.models.filter { shown($0.folder) }
         }
     }
 
-    private func page(_ plan: PlatePlan) -> some View {
+    private var remaining: [SavedPrint] { library.remaining.filter { shown($0.folder) } }
+    private var pickedModels: [SavedModel] { page == .list ? [] : models.filter { chosenModels.contains($0.id) } }
+    private var picked: [SavedPrint] { remaining.filter { chosen.contains($0.id) } }
+    private var nothing: Bool { library.prints.isEmpty && library.folders.isEmpty && library.models.isEmpty }
+    private var color: Color { PlateSetupRow.color(setup?.filaments.first?.color ?? "") ?? accent.fill }
+
+    // In pieces, which the compiler checks one by one.
+    public var body: some View {
+        asks(content(plan))
+            .sheet(item: $naming) { naming in
+                NameSheet(title: naming.title, name: naming.name) { name(naming, $0) }
+                    .environment(\.printLANAccent, accent)
+                    .tint(accent.tint)
+                    .preferredColorScheme(.dark)
+            }
+            .background {
+                Color.clear.sheet(isPresented: $planning) {
+                    PrintPlanner(library: library, connection: connection, prints: page == .list ? listedPrints : remaining) { chosen = $0 }
+                        .environment(\.printLANAccent, accent)
+                        .tint(accent.tint)
+                }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                guard case .success(let files) = result else { return }
+                Task { await take(files) }
+            }
+    }
+
+    private func content(_ plan: PlatePlan) -> some View {
         NavigationStack {
-            List {
-                if let run = library.run {
-                    Section { RunCard(library: library, run: run, status: connection.status, onOpenDevice: onOpenDevice) }
-                        .listRowBackground(PrintLANTheme.surface)
+            list(plan)
+                .printDeckPage()
+                .id(page)
+                .offset(x: aside)
+                .gesture(SideSwipe(onMove: drag, onEnd: letGo))
+                .overlay { if nothing { empty } }
+                .background(Color.black)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if !nothing {
+                        PrintsStrip(library: library, page: page, color: color, onPick: open, onNewFolder: { naming = Naming(use: .folder) }) { folderMenu($0) }
+                    }
                 }
-                if !nothing {
-                    folderChips
-                    folderSection(plan)
+                .safeAreaInset(edge: .bottom) { bar(plan).animation(.bouncy, value: chosenModels.isEmpty && chosen.isEmpty) }
+                .printDeckTabRoom()
+                .navigationTitle("Prints")
+                .toolbarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { importing = true } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("Add files")
+                    }
                 }
-                remainingSection
-                if !models.isEmpty { modelSection(plan) }
-                if !printed.isEmpty { printedSection }
-            }
-            .printDeckPage()
-            .overlay { if nothing { empty } }
-            .safeAreaInset(edge: .bottom) {
-                if !pickedModels.isEmpty { sliceBar(plan) } else if library.run == nil, !remaining.isEmpty { startBar }
-            }
-            .printDeckTabRoom()
-            .navigationTitle("Prints")
-            .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { importing = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("Add files")
-                }
-            }
         }
         .environment(\.printLANAccent, accent)
         .tint(accent.tint)
-        // One model at a time, only while the tab shows: leaving it stops the slice, and the engine is free.
-        .task(id: Job(work: nextWork(plan), settings: settings, bed: bed, active: scenePhase == .active)) { await work(nextWork(plan)) }
+        // One thing at a time, only while the tab shows: leaving it stops the slice, and the engine is free.
+        .task(id: Job(work: nextWork(plan), settings: settings, bed: bed, active: scenePhase == .active && naming == nil && deleting == nil)) { await work(nextWork(plan)) }
         .onAppear {
-            if let opening = library.opening { folder = opening }
+            if let opening = library.opening { page = .folder(opening) }
             library.opening = nil
         }
     }
 
-    private func asksModels(_ page: some View) -> some View {
-        page
-        .confirmationDialog("The plate in Prepare isn’t empty", isPresented: Binding(
-            get: { preparing != nil }, set: { if !$0 { preparing = nil } }
-        ), titleVisibility: .visible, presenting: preparing) { wanted in
-            Button("Empty it first") { prepare(wanted, emptied: true) }
-            Button("Add to what’s there") { prepare(wanted, emptied: false) }
-        } message: { _ in
-            Text("Emptying can be undone in Prepare.")
+    @ViewBuilder
+    private func list(_ plan: PlatePlan) -> some View {
+        List {
+            if let run = library.run {
+                Section { RunCard(library: library, connection: connection, run: run, onOpenDevice: onOpenDevice) }
+                    .listRowBackground(PrintLANTheme.surface)
+            }
+            switch page {
+            case .list: listSections(plan)
+            case .printed: printedSection(everything: true)
+            default:
+                if !nothing { summary(plan) }
+                readySection
+                modelSection(plan)
+                printedSection(everything: false)
+            }
         }
-        .confirmationDialog("Delete \(deletingModel?.name ?? "this model")?", isPresented: Binding(
-            get: { deletingModel != nil }, set: { if !$0 { deletingModel = nil } }
-        ), titleVisibility: .visible, presenting: deletingModel) { model in
-            Button("Delete", role: .destructive) { library.delete(model: model.id) }
-        }
-        .confirmationDialog("Delete \(deletingFolder?.name ?? "this folder")?", isPresented: Binding(
-            get: { deletingFolder != nil }, set: { if !$0 { deletingFolder = nil } }
-        ), titleVisibility: .visible, presenting: deletingFolder) { item in
-            Button("Delete the folder and everything in it", role: .destructive) { delete(item, all: true) }
-            Button("Delete the folder, keep what’s in it") { delete(item, all: false) }
+        // The list shows its handles to drag by.
+        .environment(\.editMode, .constant(page == .list ? .active : .inactive))
+        .animation(.bouncy, value: library.list)
+        .animation(.bouncy, value: library.models.map { [$0.id.uuidString, "\($0.done)", $0.folder?.uuidString ?? ""] })
+        .animation(.bouncy, value: library.prints.map { [$0.id.uuidString, $0.outcome.rawValue, $0.folder?.uuidString ?? ""] })
+    }
+
+    // MARK: From page to page, as Now Feed+ does
+
+    private var pages: [PrintsPage] { [.list, .all, .printed] + library.folders.map { .folder($0.id) } }
+
+    /// The next page comes in from its side and settles with a bounce.
+    private func open(_ next: PrintsPage) {
+        guard next != page, let to = pages.firstIndex(of: next) else { return }
+        move(to: next, from: to > (pages.firstIndex(of: page) ?? 0) ? 1 : -1, speed: 0)
+    }
+
+    private func move(to next: PrintsPage, from side: CGFloat, speed: CGFloat) {
+        // A firmer tick into or out of the folders.
+        let crosses = { if case .folder = $0 { true } else { false } } as (PrintsPage) -> Bool
+        if crosses(page) != crosses(next) { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } else { UISelectionFeedbackGenerator().selectionChanged() }
+        chosen = []
+        chosenModels = []
+        page = next
+        aside = still ? 0 : side * 90
+        spring(speed)
+    }
+
+    private func spring(_ speed: CGFloat) {
+        guard aside != 0 else { return }
+        withAnimation(.interpolatingSpring(mass: 1, stiffness: 320, damping: 19, initialVelocity: -speed / max(40, abs(aside)) * (aside < 0 ? -1 : 1) * 0.15)) { aside = 0 }
+    }
+
+    private func next(_ direction: Int) -> PrintsPage? {
+        guard let now = pages.firstIndex(of: page), pages.indices.contains(now + direction) else { return nil }
+        return pages[now + direction]
+    }
+
+    /// It follows the finger, heavier where there is nothing more.
+    private func drag(_ far: CGFloat) {
+        guard !nothing else { return }
+        aside = far * (next(far < 0 ? 1 : -1) == nil ? 0.22 : 0.55)
+    }
+
+    private func letGo(_ far: CGFloat, _ speed: CGFloat) {
+        let wanted = abs(far) > 70 || abs(speed) > 250
+        let direction = (abs(speed) > 250 ? speed : far) < 0 ? 1 : -1
+        if wanted, !nothing, let next = next(direction) {
+            move(to: next, from: CGFloat(direction), speed: speed)
+        } else {
+            if wanted { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            spring(speed)
         }
     }
 
-    private func asksPrints(_ page: some View) -> some View {
+    // MARK: Questions
+
+    private func asks(_ page: some View) -> some View {
         page
-        .confirmationDialog("Is the plate empty?", isPresented: Binding(
-            get: { starting != nil }, set: { if !$0 { starting = nil } }
-        ), titleVisibility: .visible, presenting: starting) { ids in
-            Button(ids.count == 1 ? "Yes, print it" : "Yes, start the first of \(ids.count)") {
-                library.begin(ids)
-                chosen = []
+            .alert(deleting?.title ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { what in
+                switch what {
+                case .print(let print): Button("Delete", role: .destructive) { library.delete(print.id) }
+                case .models(let models):
+                    Button("Delete", role: .destructive) {
+                        for model in models { library.delete(model: model.id) }
+                        chosenModels = []
+                    }
+                case .folder(let item):
+                    Button("Delete everything in it", role: .destructive) { delete(item, all: true) }
+                    Button("Keep what’s in it") { delete(item, all: false) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { what in
+                switch what {
+                case .print: Text("The sliced print goes. The parts it was made of stay.")
+                case .models: Text("It goes from the app, and can’t be brought back.")
+                case .folder: Text("Keep what’s in it moves its parts and prints to All parts.")
+                }
             }
-        } message: { ids in
-            Text(library.prints.filter { ids.contains($0.id) }.map(\.copiesLeft).reduce(0, +) == 1
-                ? "The print starts right away."
-                : "After each print, PrintDeck waits for you to clear the plate before it starts the next.")
+            .background {
+                Color.clear.confirmationDialog("The plate in Prepare isn’t empty", isPresented: Binding(
+                    get: { preparing != nil }, set: { if !$0 { preparing = nil } }
+                ), titleVisibility: .visible, presenting: preparing) { wanted in
+                    Button("Empty it first") { prepare(wanted, emptied: true) }
+                    Button("Add to what’s there") { prepare(wanted, emptied: false) }
+                } message: { _ in
+                    Text("Emptying can be undone in Prepare.")
+                }
+            }
+            .background {
+                Color.clear.alert("Is the plate empty?", isPresented: Binding(
+                    get: { starting != nil }, set: { if !$0 { starting = nil } }
+                ), presenting: starting) { ids in
+                    Button(ids.count == 1 ? "Yes, print it" : "Yes, start the first of \(ids.count)") {
+                        library.begin(ids)
+                        chosen = []
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { ids in
+                    Text(library.prints.filter { ids.contains($0.id) }.map(\.copiesLeft).reduce(0, +) == 1
+                        ? "The print starts right away."
+                        : "After each print, 3D Pro waits for you to clear the plate before it starts the next.")
+                }
+            }
+            .background {
+                Color.clear.alert("3D Pro", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(library.problem ?? "")
+                }
+            }
+    }
+
+    private func name(_ naming: Naming, _ name: String) {
+        withAnimation(.bouncy) {
+            switch naming.use {
+            case .folder: if let id = library.addFolder(name) { open(.folder(id)) }
+            case .folderFor(let print): if let id = library.addFolder(name) { library.put(print, in: id) }
+            case .folderForModels(let models):
+                if let id = library.addFolder(name) { for model in models { library.put(model: model, in: id) } }
+                chosenModels = []
+            case .renameFolder(let id): library.renameFolder(id, to: name)
+            case .renameModel(let id): library.rename(model: id, to: name)
+            case .renamePrint(let id): library.rename(id, to: name)
+            }
         }
-        .confirmationDialog("Delete \(deleting?.name ?? "this print")?", isPresented: Binding(
-            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
-        ), titleVisibility: .visible, presenting: deleting) { print in
-            Button("Delete", role: .destructive) { library.delete(print.id) }
-        }
-        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { print in
-            TextField("Name", text: $newName)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { library.rename(print.id, to: newName) }
-        }
+    }
+
+    private func delete(_ item: PrintFolder, all: Bool) {
+        if folder == item.id { open(.all) }
+        withAnimation(.bouncy) { if all { library.deleteProject(item.id) } else { library.deleteFolder(item.id) } }
     }
 
     private var empty: some View {
@@ -237,25 +372,22 @@ public struct PrintsTab: View {
 
     // MARK: Which parts print together
 
-    /// The parts still to print, and the ones picked, over plates: one of each.
+    /// The parts still to print, and the ones picked, over plates: one of each. In the list, the plate
+    /// that comes next is made around its first part.
     private var plan: PlatePlan {
         guard let bed else { return PlatePlan() }
+        let picked = page == .list ? Set(leadingModel.map { [$0.id] } ?? []) : chosenModels
         let parts = models.compactMap { model -> PlatePart? in
-            guard model.sliced == 0 || chosenModels.contains(model.id), let size = model.size, size.count == 3,
-                  size[2] <= bed.height || bed.height <= 0,
+            guard model.estimable, picked.contains(model.id) || page == .list || !model.done && !library.sliced(model.id),
+                  let size = model.size, size.count == 3, size[2] <= bed.height || bed.height <= 0,
                   size[0] <= bed.width && size[1] <= bed.depth || bed.turns && size[1] <= bed.width && size[0] <= bed.depth else { return nil }
             return PlatePart(id: model.id, width: size[0], depth: size[1])
         }
-        return PlatePlan(parts, picked: chosenModels, bed: bed, answers: library.answers.context == context ? library.answers : FitAnswers())
+        return PlatePlan(parts, picked: picked, bed: bed, answers: library.answers(context))
     }
 
-    /// What the slicer's answers hold for.
-    private var context: Int {
-        var hasher = Hasher()
-        hasher.combine(settings)
-        hasher.combine(bed)
-        return hasher.finalize()
-    }
+    /// What the slicer's answers hold for; the same after a restart.
+    private var context: String { "\(settings.map { String(describing: $0) } ?? "")|\(bed.map { String(describing: $0) } ?? "")" }
 
     private static let rainbow: [Color] = [
         Color(red: 1, green: 0.23, blue: 0.19), Color(red: 1, green: 0.58, blue: 0), Color(red: 1, green: 0.87, blue: 0.1),
@@ -294,7 +426,7 @@ public struct PrintsTab: View {
                             let all = Set(plate.parts)
                             let chosen = chosenModels == all
                             let total = settings.map { ModelEstimate.total(models.filter { all.contains($0.id) }, $0) }
-                            Button { chosenModels = chosen ? [] : all } label: {
+                            Button { withAnimation(.bouncy) { chosenModels = chosen ? [] : all } } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text("\(all.count) parts" + (total.map { $0.known == all.count ? " · \(PrintTime.text($0.minutes))" : "" } ?? ""))
                                         .font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
@@ -307,7 +439,7 @@ public struct PrintsTab: View {
                                 .background(.white.opacity(chosen ? 0.18 : 0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(Bounce())
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("Select plate \((plate.colour ?? 0) + 1), \(all.count) parts")
                             .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
@@ -322,8 +454,8 @@ public struct PrintsTab: View {
 
     // MARK: Time and filament
 
-    /// The size of each part, which are for the colours, then what fits together, then the slow slices for the times.
-    private enum Work: Hashable { case size(UUID), fit(Set<UUID>), estimate(UUID) }
+    /// The size and picture of each part, then what fits together, then the slow slices for the times.
+    private enum Work: Hashable { case shape(UUID), fit(Set<UUID>), estimate(UUID) }
 
     private struct Job: Hashable {
         let work: Work?
@@ -333,19 +465,20 @@ public struct PrintsTab: View {
     }
 
     private func nextWork(_ plan: PlatePlan) -> Work? {
-        if let model = models.first(where: { $0.estimable && $0.size == nil }) { return .size(model.id) }
+        if let model = models.first(where: { $0.size == nil || $0.drawn == nil }) { return .shape(model.id) }
         if let question = plan.question { return .fit(question) }
-        return models.first { $0.estimable && $0.estimate?.settings != settings }.map { .estimate($0.id) }
+        guard let settings else { return nil }
+        return models.first { $0.estimable && $0.estimate(with: settings) == nil }.map { .estimate($0.id) }
     }
 
-    /// Does one thing; what it finds makes another one the next.
+    /// Does one thing; what it finds makes another one the next. All of it is kept, so nothing is done twice.
     private func work(_ work: Work?) async {
-        guard scenePhase == .active, let settings, let work else { return }
+        guard scenePhase == .active, naming == nil, deleting == nil, let settings, let work else { return }
         switch work {
-        case .size(let id):
+        case .shape(let id):
             guard let model = library.models.first(where: { $0.id == id }) else { return }
-            let found = await size(PrintLibrary.file(model))
-            if !Task.isCancelled { library.measured(id, found ?? []) }
+            let found = await shape(PrintLibrary.file(model))
+            if !Task.isCancelled { library.measured(id, found) }
         case .fit(let ids):
             let context = context
             // In the list's order, as they are put on the plate to slice.
@@ -353,41 +486,39 @@ public struct PrintsTab: View {
             if !Task.isCancelled { library.fitting(ids, answer, context: context) }
         case .estimate(let id):
             guard let model = library.models.first(where: { $0.id == id }) else { return }
-            working = (id, 0)
+            // While the app starts, or a file brings its own, the settings change more than once.
+            if settled != settings {
+                try? await Task.sleep(for: .seconds(2))
+                if Task.isCancelled { return }
+                settled = settings
+            }
+            let working = working
+            working.model = id
+            working.done = 0
             let result = await estimate(PrintLibrary.file(model)) { done in
                 Task { @MainActor in
-                    if working?.id == id { working = (id, done) }
+                    if working.model == id { working.done = done }
                 }
             }
-            if working?.id == id { working = nil }
+            if working.model == id { working.model = nil }
             if !Task.isCancelled { library.estimated(id, result, with: settings) }
         }
     }
 
-    private func mates(_ model: SavedModel, _ plate: PlatePlan.Plate?) -> String {
-        guard let plate, plate.colour != nil else { return "" }
-        return "Prints together with " + models.filter { $0.id != model.id && plate.parts.contains($0.id) }.map(\.name).joined(separator: ", ")
-    }
-
-    /// What it takes, how far finding that out is, or the file's own facts.
-    private func facts(_ model: SavedModel) -> String {
-        if let working, working.id == model.id { return "Working it out… \(Int(working.done * 100))%" }
-        if let settings, model.estimable {
-            return model.estimate.flatMap { $0.settings == settings ? $0.text : nil } ?? "Waiting"
-        }
-        return [model.kind, ByteCountFormatter.string(fromByteCount: Int64(model.bytes), countStyle: .file)].joined(separator: " · ")
-    }
-
     @ViewBuilder
     private func totalRow(_ settings: PrintSettings) -> some View {
-        let shown = models.filter(\.estimable)
+        // Of what is left, once something is printed.
+        let all = models.filter(\.estimable)
+        let left = all.filter { !$0.done }
+        let shown = left.isEmpty ? all : left
         let total = ModelEstimate.total(shown, settings)
+        let what = left.count < all.count && !left.isEmpty ? "\(shown.count) parts left" : "All \(shown.count) parts"
         HStack(spacing: 12) {
             Image(systemName: "scalemass").frame(width: 28).foregroundStyle(accent.fill)
             VStack(alignment: .leading, spacing: 2) {
                 Text(total.known == 0 ? "Working out time and filament…"
-                    : "\(total.known == shown.count ? "All \(shown.count) parts" : "\(total.known) of \(shown.count) parts"): \(PrintTime.text(total.minutes))")
-                    .foregroundStyle(.white)
+                    : "\(total.known == shown.count ? what : "\(total.known) of \(shown.count) parts"): \(PrintTime.text(total.minutes))")
+                    .foregroundStyle(.white).contentTransition(.numericText())
                 Text((total.known > 0 ? "\(ModelEstimate.weight(total.grams)) · \(ModelEstimate.length(total.meters)) of " : "With ")
                     + PrintSettings.short(settings.filament))
                     .font(.footnote).foregroundStyle(.secondary)
@@ -397,74 +528,106 @@ public struct PrintsTab: View {
                 Image(systemName: "arrow.clockwise").foregroundStyle(.secondary).frame(width: 32, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .disabled(working != nil)
             .accessibilityLabel("Work it out again")
         }
         .accessibilityElement(children: .contain)
         .listRowBackground(PrintLANTheme.surface)
     }
 
-    // MARK: To slice
+    // MARK: A folder, or everything
 
-    private func modelSection(_ plan: PlatePlan) -> some View {
+    private func summary(_ plan: PlatePlan) -> some View {
         Section {
-            ForEach(models) { model in
-                let chosen = chosenModels.contains(model.id)
-                let plate = plan.plate(of: model.id)
-                VStack(spacing: 8) { HStack(spacing: 10) {
-                    Button { if chosen { chosenModels.remove(model.id) } else { chosenModels.insert(model.id) } } label: {
-                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
-                            .font(.title2)
-                            .foregroundStyle(chosen ? accent.fill : Color.secondary)
-                            .frame(width: 32, height: 44)
-                            .contentShape(Rectangle())
+            let item = library.folders.first { $0.id == folder }
+            let progress = library.progress(of: folder)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let item { Text(item.name).font(.title3.weight(.bold)).foregroundStyle(.white) }
+                    Text(progress.total == 0 ? "Nothing in here yet" : "\(progress.done) printed · \(progress.total - progress.done) left").font(.headline)
+                        .contentTransition(.numericText())
+                    if progress.total > 0 { ProgressView(value: Double(progress.done), total: Double(progress.total)).tint(.green) }
+                }
+                if let item {
+                    SwiftUI.Menu { folderMenu(item) } label: {
+                        Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 36, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Select \(model.name)")
-                    .accessibilityHint(mates(model, plate))
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(model.name).font(.body.weight(.medium)).lineLimit(2)
-                        HStack(spacing: 6) {
-                            if model.sliced > 0 { StateChip(text: "Sliced", color: .green) }
-                            Text(facts(model)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                        }
-                        if folder == nil, let place = library.folders.first(where: { $0.id == model.folder })?.name {
-                            Text(place).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    Button("Slice") { ask([model], slice: true) }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 34)
-                        .background(accent.fill.opacity(0.18), in: Capsule())
-                        .accessibilityLabel("Slice \(model.name)")
-                    SwiftUI.Menu { menu(model) } label: {
-                        Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 28, height: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("More for \(model.name)")
+                    .accessibilityLabel("More for \(item.name)")
                 }
-                    if let plate { plateLine(plate) }
-                }
-                .listRowSeparator(plate?.colour == nil ? .automatic : .hidden, edges: .bottom)
-                .contextMenu { menu(model) }
-                .swipeActions { Button("Delete", role: .destructive) { deletingModel = model } }
             }
-        } header: {
-            Text("Models · \(models.count)")
-        } footer: {
-            Text((settings.map { "Times are for one of each, printed by itself with \(PrintSettings.short($0.process)). Parts sliced together take less. " } ?? "")
-                + "Slice opens Preview, where you send it to the printer or save it. To change settings first, tap ••• and Open in Prepare.")
+            .listRowBackground(PrintLANTheme.surface)
+            if let settings, models.contains(where: \.estimable) { totalRow(settings) }
+            platesRow(plan)
+            if let setup, !models.isEmpty {
+                PlateSetupRow(setup, onChange: onChangeSetup).listRowBackground(PrintLANTheme.surface)
+            }
+            if !remaining.isEmpty {
+                PlannerRow(library: library, connection: connection, prints: remaining) { planning = true }
+                    .listRowBackground(PrintLANTheme.surface)
+            }
         }
-        .listRowBackground(PrintLANTheme.surface)
+    }
+
+    @ViewBuilder
+    private func folderMenu(_ item: PrintFolder) -> some View {
+        let left = library.models.filter { $0.folder == item.id && !$0.done }
+        if !left.isEmpty {
+            Button { library.addToList(left.map(\.id)) } label: { Label("Add all \(left.count) left to Up next", systemImage: "text.badge.plus") }
+            Button { ask(left) } label: { Label("Open all \(left.count) in Prepare", systemImage: "cube") }
+        }
+        Button { naming = Naming(use: .renameFolder(item.id), name: item.name) } label: { Label("Rename folder", systemImage: "pencil") }
+        Button(role: .destructive) { deleting = .folder(item) } label: { Label("Delete folder", systemImage: "trash") }
+    }
+
+    /// Where every folder shows, the one it is in.
+    private func folderName(_ id: UUID?) -> String? { folder == nil ? library.folders.first { $0.id == id }?.name : nil }
+
+    // MARK: Parts left to print
+
+    @ViewBuilder
+    private func modelSection(_ plan: PlatePlan) -> some View {
+        let left = models.filter { !$0.done }
+        if !left.isEmpty {
+            Section {
+                ForEach(left) { model in
+                    ModelRow(
+                        model: model, settings: settings, working: working, color: color, folder: folderName(model.folder),
+                        place: library.place(model.id), sliced: library.sliced(model.id), chosen: chosenModels.contains(model.id), mates: mates(model, plan),
+                        onChoose: { withAnimation(.bouncy) { toggle(model.id) } }, onSlice: { ask([model], slice: true) }
+                    ) { menu(model) } line: {
+                        if let plate = plan.plate(of: model.id) { plateLine(plate) }
+                    }
+                    .listRowSeparator(plan.plate(of: model.id)?.colour == nil ? .automatic : .hidden, edges: .bottom)
+                }
+            } header: {
+                Text("Left to print · \(left.count)")
+            } footer: {
+                Text((settings.map { "Times are for one of each, printed by itself with \(PrintSettings.short($0.process)). Parts sliced together take less. " } ?? "")
+                    + "Tick parts to slice them together or add them to Up next.")
+            }
+            .listRowBackground(PrintLANTheme.surface)
+        }
+    }
+
+    private func toggle(_ id: UUID) {
+        if chosenModels.contains(id) { chosenModels.remove(id) } else { chosenModels.insert(id) }
+        chosen = []
+    }
+
+    private func mates(_ model: SavedModel, _ plan: PlatePlan) -> String {
+        guard let plate = plan.plate(of: model.id), plate.colour != nil else { return "" }
+        return "Prints together with " + models.filter { $0.id != model.id && plate.parts.contains($0.id) }.map(\.name).joined(separator: ", ")
     }
 
     @ViewBuilder
     private func menu(_ model: SavedModel) -> some View {
+        listButton(model.id, again: model.done)
         Button { ask([model]) } label: { Label("Open in Prepare", systemImage: "cube") }
+        if model.done {
+            Button { library.markLeft(model: model.id) } label: { Label("Not printed yet", systemImage: "arrow.uturn.backward") }
+        } else {
+            Button { library.markPrinted(model: model.id) } label: { Label("Mark as printed", systemImage: "checkmark") }
+        }
         SwiftUI.Menu {
             ForEach(library.folders) { item in
                 Button { library.put(model: model.id, in: item.id) } label: {
@@ -472,11 +635,20 @@ public struct PrintsTab: View {
                 }
             }
             if model.folder != nil { Button("No folder") { library.put(model: model.id, in: nil) } }
-            Button { ask(.newFor(model: model.id)) } label: { Label("New folder", systemImage: "folder.badge.plus") }
-        } label: { Label("Folder", systemImage: "folder") }
-        Button { ask(.renameModel(model.id), model.name) } label: { Label("Rename", systemImage: "pencil") }
+            Button { naming = Naming(use: .folderForModels([model.id])) } label: { Label("New folder", systemImage: "folder.badge.plus") }
+        } label: { Label("Move to folder", systemImage: "folder") }
+        Button { naming = Naming(use: .renameModel(model.id), name: model.name) } label: { Label("Rename", systemImage: "pencil") }
         ShareLink(item: PrintLibrary.file(model)) { Label("Share file", systemImage: "square.and.arrow.up") }
-        Button(role: .destructive) { deletingModel = model } label: { Label("Delete", systemImage: "trash") }
+        Button(role: .destructive) { deleting = .models([model]) } label: { Label("Delete", systemImage: "trash") }
+    }
+
+    @ViewBuilder
+    private func listButton(_ id: UUID, again: Bool) -> some View {
+        if library.place(id) != nil {
+            Button { library.takeOffList(id) } label: { Label("Take off Up next", systemImage: "text.badge.minus") }
+        } else {
+            Button { library.addToList([id]) } label: { Label(again ? "Print again" : "Add to Up next", systemImage: again ? "arrow.clockwise" : "text.badge.plus") }
+        }
     }
 
     /// To slice, the plate holds these alone; to prepare, one may add them to others.
@@ -491,221 +663,49 @@ public struct PrintsTab: View {
         onPrepare(wanted.models.map { PrintLibrary.file($0) }, emptied, wanted.slice)
     }
 
-    private func sliceBar(_ plan: PlatePlan) -> some View {
-        let models = pickedModels
-        let tooMany = plan.pickedFit == false
-        return HStack(spacing: 10) {
-            Button { ask(models) } label: { Image(systemName: "cube").font(.title3.weight(.semibold)).frame(width: 50, height: 50) }
-                .buttonStyle(.plain)
-                .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityLabel("Open in Prepare")
-            if tooMany {
-                VStack(spacing: 2) {
-                    Label("Too many for one plate", systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(.orange)
-                    Text("Untick parts with another colour or none").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
-                }
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.orange.opacity(0.6)))
-                .accessibilityElement(children: .combine)
-            } else {
-            Button { ask(models, slice: true) } label: {
-                let title = models.count == 1 ? "Slice \(models[0].name)" : "Slice \(models.count) together"
-                let total = settings.map { ModelEstimate.total(models, $0) }
-                VStack(spacing: 1) {
-                    Label(title, systemImage: "square.3.layers.3d").lineLimit(1)
-                    if let total, total.known == models.count {
-                        Text("\(models.count == 1 ? "About" : "Up to") \(PrintTime.text(total.minutes)) · \(ModelEstimate.weight(total.grams))").font(.caption.weight(.semibold)).opacity(0.75)
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(title)
-            }
-            .buttonStyle(PrintLANPrimaryButton())
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 8)
-    }
-
-    // MARK: Folders
-
-    private var namingTitle: String {
-        switch naming {
-        case .rename: "Rename folder"
-        case .renameModel: "Rename"
-        default: "New folder"
-        }
-    }
-
-    private func delete(_ item: PrintFolder, all: Bool) {
-        if folder == item.id { folder = nil }
-        if all { library.deleteProject(item.id) } else { library.deleteFolder(item.id) }
-    }
-
-    private func name(_ naming: FolderNaming) {
-        switch naming {
-        case .rename(let id): library.renameFolder(id, to: folderName)
-        case .renameModel(let id): library.rename(model: id, to: folderName)
-        case .newFor(let model): if let id = library.addFolder(folderName) { library.put(model: model, in: id) }
-        case .new(let print):
-            guard let id = library.addFolder(folderName) else { return }
-            if let print { library.put(print, in: id) } else { folder = id }
-        }
-    }
-
-    private func ask(_ next: FolderNaming, _ name: String = "") {
-        folderName = name
-        naming = next
-    }
-
-    private var folderChips: some View {
-        Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    FolderChip(title: "All", shown: folder == nil) { folder = nil }
-                    ForEach(library.folders) { item in
-                        let progress = library.progress(of: item.id)
-                        FolderChip(title: item.name, detail: progress.total > 0 ? "\(progress.done)/\(progress.total)" : nil, shown: folder == item.id) {
-                            folder = item.id
-                        }
-                        .contextMenu { folderMenu(item) }
-                    }
-                    FolderChip(title: "Folder", icon: "plus", shown: false) { ask(.new(print: nil)) }
-                }
-                .padding(.vertical, 2)
-            }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-        }
-        .listSectionSpacing(12)
-    }
+    // MARK: Sliced, ready to print
 
     @ViewBuilder
-    private func folderSection(_ plan: PlatePlan) -> some View {
-        if folder != nil || !remaining.isEmpty || !models.isEmpty { folderCard(plan) }
-    }
-
-    private func folderCard(_ plan: PlatePlan) -> some View {
-        Section {
-            if let folder, let item = library.folders.first(where: { $0.id == folder }) {
-                let progress = library.progress(of: folder)
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(progress.total == 0 ? "Nothing in \(item.name) yet" : "\(progress.done) of \(progress.total) printed").font(.headline)
-                        if progress.total > 0 { ProgressView(value: Double(progress.done), total: Double(progress.total)) }
-                    }
-                    SwiftUI.Menu { folderMenu(item) } label: {
-                        Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 32, height: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("More for \(item.name)")
-                }
-                .listRowBackground(PrintLANTheme.surface)
-            }
-            if let settings, models.contains(where: \.estimable) { totalRow(settings) }
-            platesRow(plan)
-            if let setup, !models.isEmpty {
-                PlateSetupRow(setup, onChange: onChangeSetup).listRowBackground(PrintLANTheme.surface)
-            }
-            let unsliced = models.filter { $0.sliced == 0 }
-            if folder != nil, unsliced.count > 1 {
-                Button { ask(unsliced) } label: { Label("Open all \(unsliced.count) in Prepare", systemImage: "cube") }
-                    .listRowBackground(PrintLANTheme.surface)
-            }
-            if !remaining.isEmpty {
-                PlannerRow(library: library, status: connection.status, prints: remaining) { planning = true }
-                    .listRowBackground(PrintLANTheme.surface)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func folderMenu(_ item: PrintFolder) -> some View {
-        Button { ask(.rename(item.id), item.name) } label: { Label("Rename folder", systemImage: "pencil") }
-        Button(role: .destructive) { deletingFolder = item } label: { Label("Delete folder", systemImage: "trash") }
-    }
-
-    // MARK: To print
-
-    private var remainingSection: some View {
+    private var readySection: some View {
         let prints = remaining
-        return Section {
-            ForEach(prints) { print in
-                PrintRow(print: print, folder: folderName(of: print), state: state(print), chosen: chosen.contains(print.id), choosable: library.run == nil,
-                         onChoose: { choose(print.id) }) { menu(print) }
-                    .swipeActions {
-                        if library.run?.current != print.id { Button("Delete", role: .destructive) { deleting = print } }
-                    }
-            }
-            .onMove { library.move(from: $0, to: $1, in: folder) }
-        } header: {
-            if !prints.isEmpty {
+        if !prints.isEmpty {
+            Section {
+                ForEach(prints) { print in
+                    PrintRow(print: print, folder: folderName(print.folder), state: state(print), place: library.place(print.id), connection: connection,
+                             chosen: chosen.contains(print.id), choosable: library.run == nil, onChoose: { withAnimation(.bouncy) { choose(print.id) } }) { menu(print) }
+                }
+                .onMove { library.move(from: $0, to: $1, in: folder) }
+            } header: {
                 HStack {
-                    Text("To print · \(prints.count)")
+                    Text("Sliced, ready to print · \(prints.count)")
                     Spacer()
-                    let grams = prints.reduce(0) { $0 + ($1.grams ?? 0) * Double($1.copiesLeft) }
-                    Text([PrintLibrary.minutes(prints) > 0 ? PrintTime.text(PrintLibrary.minutes(prints)) : nil,
-                          grams > 0 ? ModelEstimate.weight(grams) : nil].compactMap { $0 }.joined(separator: " · "))
+                    Text(PrintLibrary.minutes(prints) > 0 ? PrintTime.text(PrintLibrary.minutes(prints)) : "")
                 }
             }
-        } footer: {
-            if prints.count > 1 { Text("Hold and drag to change the order. Tap the circles to print only some.") }
+            .listRowBackground(PrintLANTheme.surface)
         }
-        .listRowBackground(PrintLANTheme.surface)
-    }
-
-    /// Where every print shows, its folder's name too.
-    private func folderName(of print: SavedPrint) -> String? {
-        folder == nil ? library.folders.first { $0.id == print.folder }?.name : nil
     }
 
     private func choose(_ id: UUID) {
         if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) }
+        chosenModels = []
     }
 
     private func state(_ print: SavedPrint) -> PrintRowState {
         guard let run = library.run else { return .plain }
-        if run.current == print.id {
-            return run.stage == .printing ? .printing(connection.status?.progress) : run.stage == .sending ? .sending : .plain
-        }
+        if run.current == print.id { return run.stage == .printing ? .printing : run.stage == .sending ? .sending : .plain }
         if library.next?.id == print.id { return .next }
         return run.pending.contains(print.id) ? .queued : .plain
     }
 
-    // MARK: Printed
-
-    private var printedSection: some View {
-        Section {
-            ForEach(printed) { print in
-                HStack(spacing: 8) {
-                    PrintRow(print: print, folder: folderName(of: print), state: .plain, chosen: false, choosable: false, onChoose: {}) { menu(print) }
-                    Button("Again") { library.printAgain(print.id) }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 34)
-                        .background(accent.fill.opacity(0.18), in: Capsule())
-                        .accessibilityLabel("Print \(print.name) again")
-                }
-                .swipeActions { Button("Delete", role: .destructive) { deleting = print } }
-            }
-        } header: {
-            Text("Printed · \(printed.count)")
-        } footer: {
-            Text("Again puts it back at the end of the list to print.")
-        }
-        .listRowBackground(PrintLANTheme.surface)
-    }
-
     private func sendToCard(_ prints: [SavedPrint]) {
-        BambuHub.shared.card.send(prints.map { CardSender.Item(file: PrintLibrary.file($0.id), name: $0.name, retained: nil) })
+        BambuHub.shared.card.send(prints.map { CardSender.Item(file: PrintLibrary.file($0.id), name: $0.name, print: $0.id) })
         chosen = []
     }
 
     @ViewBuilder
     private func menu(_ print: SavedPrint) -> some View {
+        listButton(print.id, again: !print.remaining)
         if library.run == nil {
             Button { starting = [print.id] } label: { Label("Print now", systemImage: "play") }
         }
@@ -729,90 +729,460 @@ public struct PrintsTab: View {
                 }
             }
             if print.folder != nil { Button("No folder") { library.put(print.id, in: nil) } }
-            Button { ask(.new(print: print.id)) } label: { Label("New folder", systemImage: "folder.badge.plus") }
-        } label: { Label("Folder", systemImage: "folder") }
+            Button { naming = Naming(use: .folderFor(print: print.id)) } label: { Label("New folder", systemImage: "folder.badge.plus") }
+        } label: { Label("Move to folder", systemImage: "folder") }
         if library.run?.current != print.id {
             if print.remaining {
                 if print.copiesLeft > 1 {
                     Button { library.countCopy(print.id) } label: { Label("Count one copy as printed", systemImage: "plusminus") }
                 }
                 Button { library.markPrinted(print.id) } label: { Label("Mark as printed", systemImage: "checkmark") }
-            } else {
-                Button { library.printAgain(print.id) } label: { Label("Move to the list to print", systemImage: "arrow.uturn.up") }
             }
         }
-        Button {
-            newName = print.name
-            renaming = print
-        } label: { Label("Rename", systemImage: "pencil") }
+        Button { naming = Naming(use: .renamePrint(print.id), name: print.name) } label: { Label("Rename", systemImage: "pencil") }
         ShareLink(item: PrintLibrary.file(print.id)) { Label("Share file", systemImage: "square.and.arrow.up") }
         if library.run?.current != print.id {
-            Button(role: .destructive) { deleting = print } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) { deleting = .print(print) } label: { Label("Delete", systemImage: "trash") }
         }
     }
 
-    // MARK: Start
+    // MARK: Printed
 
-    private var startBar: some View {
-        let prints = picked.isEmpty ? remaining : picked
-        let minutes = PrintLibrary.minutes(prints)
-        let what = picked.isEmpty ? (prints.count == 1 ? "Print" : "Print all \(prints.count)") : "Print \(prints.count) selected"
-        return HStack(spacing: 10) {
-            // Without a print, for those selected.
-            if !picked.isEmpty {
-                Button { sendToCard(prints) } label: { Image(systemName: "sdcard").font(.title3.weight(.semibold)).frame(width: 50, height: 50) }
-                    .buttonStyle(.plain)
-                    .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                    .accessibilityLabel("Send to SD card")
+    /// On its own page every print that is done, and the parts marked by hand. In a folder its parts, and prints of anything else.
+    @ViewBuilder
+    private func printedSection(everything: Bool) -> some View {
+        let prints = library.printed.filter { print in
+            shown(print.folder) && (everything || !library.models.contains { print.sources?.contains($0.id) == true })
+        }
+        let covered = Set(prints.flatMap { $0.sources ?? [] })
+        let parts = library.models.filter { $0.done && shown($0.folder) && !covered.contains($0.id) }.sorted { ($0.printedAt ?? .distantPast) > ($1.printedAt ?? .distantPast) }
+        if !prints.isEmpty || !parts.isEmpty {
+            Section {
+                ForEach(prints) { print in
+                    HStack(spacing: 8) {
+                        PrintRow(print: print, folder: folderName(print.folder), state: .plain, place: nil, connection: connection, chosen: false, choosable: false, onChoose: {}) { menu(print) }
+                        againButton(print.id, print.name)
+                    }
+                }
+                ForEach(parts) { model in
+                    HStack(spacing: 12) {
+                        PartImage(model: model, color: color)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(model.name).font(.body.weight(.medium)).lineLimit(2)
+                            StateChip(text: "Printed" + ((model.printed ?? 0) > 1 ? " \(model.printed ?? 0)×" : "")
+                                + (model.printedAt.map { " · " + $0.formatted(.dateTime.day().month()) } ?? ""), color: .green)
+                            if let place = folderName(model.folder) { Text(place).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                        }
+                        Spacer(minLength: 0)
+                        againButton(model.id, model.name)
+                        SwiftUI.Menu { menu(model) } label: {
+                            Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 28, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("More for \(model.name)")
+                    }
+                }
+            } header: {
+                Text("Already printed · \(prints.count + parts.count)")
+            } footer: {
+                Text("Again adds it to Up next to print once more.")
             }
+            .listRowBackground(PrintLANTheme.surface)
+        } else if everything {
+            hint("Nothing printed yet", "checkmark.circle", "What you print with 3D Pro, or from the SD card after sending it there, shows here by itself once it’s done. For anything else, tap ••• and Mark as printed.")
+        }
+    }
+
+    private func againButton(_ id: UUID, _ name: String) -> some View {
+        Button("Again") {
+            withAnimation(.bouncy) { library.addToList([id]) }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 34)
+        .background(accent.fill.opacity(0.18), in: Capsule())
+        .accessibilityLabel("Print \(name) again")
+    }
+
+    private func hint(_ title: String, _ icon: String, _ text: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 40)).foregroundStyle(accent.fill)
+            Text(title).font(.title3.weight(.semibold)).foregroundStyle(.white)
+            Text(text).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    // MARK: Up next
+
+    private var listedPrints: [SavedPrint] { library.listed.compactMap { if case .print(let print) = $0 { print } else { nil } } }
+
+    /// The first of the list, when it is a part that is still to slice.
+    private var leadingModel: SavedModel? { if case .model(let model)? = library.listed.first { model } else { nil } }
+
+    /// The prints at the head of the list, which can run one after another as they are.
+    private var leadingPrints: [SavedPrint] {
+        var prints: [SavedPrint] = []
+        for item in library.listed {
+            guard case .print(let print) = item else { break }
+            prints.append(print)
+        }
+        return prints
+    }
+
+    /// The first part and those of the list that go on a plate with it.
+    private func leadingModels(_ plan: PlatePlan) -> [SavedModel] {
+        guard let first = leadingModel else { return [] }
+        let plate = plan.plate(of: first.id)
+        return models.filter { $0.id == first.id || plate?.sure == true && plate?.parts.contains($0.id) == true }
+    }
+
+    @ViewBuilder
+    private func listSections(_ plan: PlatePlan) -> some View {
+        let items = library.listed
+        if items.isEmpty {
+            hint("Your list is empty", "list.number", "In any folder, tick parts and tap Up next, or use ••• and Add to Up next. Then drag them into the order you want.")
+        } else {
+            Section {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    NextRow(number: index + 1, item: item, folder: folderName(item.folder), facts: facts(item), color: color,
+                            printing: library.run?.current == item.id, onRemove: { withAnimation(.bouncy) { library.takeOffList(item.id) } }) {
+                        switch item {
+                        case .print(let print): menu(print)
+                        case .model(let model): menu(model)
+                        }
+                    } line: {
+                        if let plate = plan.plate(of: item.id) { plateLine(plate) }
+                    }
+                    .deleteDisabled(true)
+                }
+                .onMove { from, to in withAnimation(.bouncy) { library.moveList(from: from, to: to) } }
+            } header: {
+                HStack {
+                    Text("Up next · \(items.count)")
+                    Spacer()
+                    let minutes = items.reduce(0) { $0 + minutes($1) }
+                    Text(minutes > 0 ? PrintTime.text(minutes) : "").contentTransition(.numericText())
+                }
+            } footer: {
+                Text("Drag the handles to change the order. − takes it off this list only. What is printed leaves the list by itself.")
+            }
+            .listRowBackground(PrintLANTheme.surface)
+            Section {
+                if !listedPrints.isEmpty { PlannerRow(library: library, connection: connection, prints: listedPrints) { planning = true }.deleteDisabled(true) }
+                Button(role: .destructive) { withAnimation(.bouncy) { library.clearList() } } label: { Label("Clear the list", systemImage: "xmark") }
+            }
+            .listRowBackground(PrintLANTheme.surface)
+        }
+    }
+
+    private func minutes(_ item: ListItem) -> Int {
+        switch item {
+        case .print(let print): print.minutesLeft ?? 0
+        case .model(let model): settings.flatMap { model.estimate(with: $0)?.minutes } ?? 0
+        }
+    }
+
+    private func facts(_ item: ListItem) -> String {
+        let time = minutes(item) > 0 ? PrintTime.text(minutes(item)) : nil
+        switch item {
+        case .print(let print): return [time, print.copiesLeft > 1 ? "\(print.copiesLeft) copies" : nil, "ready"].compactMap { $0 }.joined(separator: " · ")
+        case .model: return [time, "to slice"].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    // MARK: The bar
+
+    @ViewBuilder
+    private func bar(_ plan: PlatePlan) -> some View {
+        HStack(spacing: 8) {
+            if page == .list {
+                nextBar(plan)
+            } else if !pickedModels.isEmpty {
+                modelBar(plan)
+            } else if library.run == nil, !remaining.isEmpty, page != .printed {
+                printBar
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    private func small(_ title: String, _ icon: String, label: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) { SmallFace(title: title, icon: icon) }
+            .buttonStyle(Bounce())
+            .accessibilityLabel(label ?? title)
+    }
+
+    @ViewBuilder
+    private func nextBar(_ plan: PlatePlan) -> some View {
+        let prints = leadingPrints
+        let models = leadingModels(plan)
+        if !models.isEmpty {
+            sliceButton(models)
+        } else if !prints.isEmpty, library.run == nil {
+            let minutes = PrintLibrary.minutes(prints)
             Button { starting = Set(prints.map(\.id)) } label: {
-                Label(minutes > 0 ? "\(what) · \(PrintTime.text(minutes))" : what, systemImage: "play.fill")
+                Label((prints.count == 1 ? "Print \(prints[0].name)" : "Print the first \(prints.count)") + (minutes > 0 ? " · \(PrintTime.text(minutes))" : ""), systemImage: "play.fill").lineLimit(1)
             }
             .buttonStyle(PrintLANPrimaryButton())
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private func modelBar(_ plan: PlatePlan) -> some View {
+        let models = pickedModels
+        SwiftUI.Menu {
+            Button { ask(models) } label: { Label("Open in Prepare", systemImage: "cube") }
+            Button {
+                for model in models { library.markPrinted(model: model.id) }
+                chosenModels = []
+            } label: { Label("Mark as printed", systemImage: "checkmark") }
+            SwiftUI.Menu {
+                ForEach(library.folders) { item in
+                    Button(item.name) {
+                        for model in models { library.put(model: model.id, in: item.id) }
+                        chosenModels = []
+                    }
+                }
+                Button { naming = Naming(use: .folderForModels(models.map(\.id))) } label: { Label("New folder", systemImage: "folder.badge.plus") }
+            } label: { Label("Move to folder", systemImage: "folder") }
+            Button(role: .destructive) { deleting = .models(models) } label: { Label("Delete \(models.count)", systemImage: "trash") }
+        } label: {
+            SmallFace(title: "More", icon: "ellipsis")
+        }
+        .accessibilityLabel("More for the selected parts")
+        small("Up next", "text.badge.plus", label: "Add to Up next") {
+            withAnimation(.bouncy) {
+                library.addToList(models.map(\.id))
+                chosenModels = []
+            }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        if plan.pickedFit == false {
+            VStack(spacing: 2) {
+                Label("Too many for one plate", systemImage: "exclamationmark.triangle.fill").font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
+                Text("Untick parts with another colour or none").font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+            }
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.orange.opacity(0.6)))
+            .accessibilityElement(children: .combine)
+        } else {
+            sliceButton(models)
+        }
+    }
+
+    private func sliceButton(_ models: [SavedModel]) -> some View {
+        Button { ask(models, slice: true) } label: {
+            let title = models.count == 1 ? "Slice \(models[0].name)" : "Slice \(models.count) together"
+            let total = settings.map { ModelEstimate.total(models, $0) }
+            VStack(spacing: 1) {
+                Label(title, systemImage: "square.3.layers.3d").lineLimit(1)
+                if let total, total.known == models.count {
+                    Text("\(models.count == 1 ? "About" : "Up to") \(PrintTime.text(total.minutes)) · \(ModelEstimate.weight(total.grams))").font(.caption.weight(.semibold)).opacity(0.75)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+        }
+        .buttonStyle(PrintLANPrimaryButton())
+    }
+
+    @ViewBuilder
+    private var printBar: some View {
+        let prints = picked.isEmpty ? remaining : picked
+        let minutes = PrintLibrary.minutes(prints)
+        let what = picked.isEmpty ? (prints.count == 1 ? "Print" : "Print all \(prints.count)") : "Print \(prints.count) selected"
+        // For those selected only.
+        if !picked.isEmpty {
+            small("SD card", "sdcard", label: "Send to SD card") { sendToCard(prints) }
+            small("Up next", "text.badge.plus", label: "Add to Up next") {
+                withAnimation(.bouncy) {
+                    library.addToList(prints.map(\.id))
+                    chosen = []
+                }
+            }
+        }
+        Button { starting = Set(prints.map(\.id)) } label: {
+            Label(minutes > 0 ? "\(what) · \(PrintTime.text(minutes))" : what, systemImage: "play.fill").lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .buttonStyle(PrintLANPrimaryButton())
     }
 }
 
 // MARK: - Pieces
 
 enum PrintRowState: Equatable {
-    case plain, next, queued, sending
-    case printing(Int?)
+    case plain, next, queued, sending, printing
 }
 
-private struct FolderChip: View {
+private struct SmallFace: View {
     let title: String
-    var detail: String?
-    var icon: String?
-    let shown: Bool
-    let onTap: () -> Void
+    let icon: String
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon).font(.body.weight(.semibold))
+            Text(title).font(.caption2.weight(.semibold)).lineLimit(1)
+        }
+        .foregroundStyle(.white)
+        .frame(width: 60, height: 50)
+        .background(PrintLANTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+    }
+}
+
+/// A part that is left to print.
+private struct ModelRow<Menu: View, Line: View>: View {
+    let model: SavedModel
+    let settings: PrintSettings?
+    let working: WorkingOut
+    let color: Color
+    let folder: String?
+    let place: Int?
+    let sliced: Bool
+    let chosen: Bool
+    let mates: String
+    let onChoose: () -> Void
+    let onSlice: () -> Void
+    @ViewBuilder let menu: Menu
+    @ViewBuilder let line: Line
     @Environment(\.printLANAccent) private var accent
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 6) {
-                if let icon { Image(systemName: icon).font(.footnote.weight(.semibold)) }
-                Text(title).lineLimit(1)
-                if let detail { Text(detail).monospacedDigit().opacity(0.7) }
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button(action: onChoose) {
+                    HStack(spacing: 8) {
+                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                            .font(.title2)
+                            .foregroundStyle(chosen ? accent.fill : Color.secondary)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 30, height: 44)
+                        PartImage(model: model, color: color, side: 50)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(Bounce())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Select \(model.name)")
+                .accessibilityHint(mates)
+                .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.name).font(.body.weight(.medium)).lineLimit(2)
+                    ModelFacts(model: model, settings: settings, working: working)
+                    if place != nil || sliced || model.again == true {
+                        HStack(spacing: 5) {
+                            if let place { StateChip(text: "Up next \(place)", color: accent.fill) }
+                            if sliced { StateChip(text: "Sliced", color: .green) }
+                            if model.again == true { StateChip(text: "Again", color: .secondary) }
+                        }
+                    }
+                    if let folder { Text(folder).font(.caption).foregroundStyle(.tertiary).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+                Button("Slice", action: onSlice)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 34)
+                    .background(accent.fill.opacity(0.18), in: Capsule())
+                    .accessibilityLabel("Slice \(model.name)")
+                SwiftUI.Menu { menu } label: {
+                    Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 30, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("More for \(model.name)")
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(shown ? accent.onFill : .white)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 38)
-            .background(shown ? accent.fill : PrintLANTheme.surface, in: Capsule())
-            .contentShape(Capsule())
+            line
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(shown ? .isSelected : [])
+        .contentShape(Rectangle())
+        .contextMenu { menu }
     }
+}
+
+/// What a part takes, how far finding that out is, or the file's own facts.
+private struct ModelFacts: View {
+    let model: SavedModel
+    let settings: PrintSettings?
+    @ObservedObject var working: WorkingOut
+
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+    }
+
+    private var text: String {
+        if working.model == model.id { return "Working it out… \(Int(working.done * 100))%" }
+        if let settings, model.estimable { return model.estimate(with: settings)?.text ?? "Waiting" }
+        return [model.kind, ByteCountFormatter.string(fromByteCount: Int64(model.bytes), countStyle: .file)].joined(separator: " · ")
+    }
+}
+
+/// A line of Up next.
+private struct NextRow<Menu: View, Line: View>: View {
+    let number: Int
+    let item: ListItem
+    let folder: String?
+    let facts: String
+    let color: Color
+    let printing: Bool
+    let onRemove: () -> Void
+    @ViewBuilder let menu: Menu
+    @ViewBuilder let line: Line
+    @Environment(\.printLANAccent) private var accent
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Button(action: onRemove) {
+                    Image(systemName: "minus.circle.fill").font(.title2).symbolRenderingMode(.palette).foregroundStyle(.white, .red).frame(width: 30, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(printing)
+                .accessibilityLabel("Take \(item.name) off the list")
+                switch item {
+                case .print(let print): PrintPicture(id: print.id)
+                case .model(let model): PartImage(model: model, color: color)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(number). \(item.name)").font(.body.weight(.medium)).lineLimit(2)
+                    Text(printing ? "Printing now" : facts).font(.footnote).foregroundStyle(printing ? accent.fill : .secondary).monospacedDigit().lineLimit(1)
+                    if let folder { Text(folder).font(.caption).foregroundStyle(.tertiary).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+                SwiftUI.Menu { menu } label: {
+                    Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 30, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("More for \(item.name)")
+            }
+            line
+        }
+    }
+}
+
+/// How far the printer is, by itself: only this is drawn anew with each report.
+private struct PrintingChip: View {
+    @ObservedObject var connection: PrinterConnection
+    let color: Color
+
+    var body: some View { StateChip(text: connection.status?.progress.map { "Printing \($0)%" } ?? "Printing", color: color) }
 }
 
 private struct PrintRow<Menu: View>: View {
     let print: SavedPrint
     let folder: String?
     let state: PrintRowState
+    let place: Int?
+    let connection: PrinterConnection
     let chosen: Bool
     let choosable: Bool
     let onChoose: () -> Void
@@ -837,7 +1207,10 @@ private struct PrintRow<Menu: View>: View {
                 Text(print.name).font(.body.weight(.medium)).lineLimit(2)
                 HStack(spacing: 6) {
                     if print.remaining, print.copies > 1 { StateChip(text: "\(print.copiesDone) of \(print.copies)", color: accent.fill) }
+                    if state == .printing { PrintingChip(connection: connection, color: accent.fill) }
                     if let mark { StateChip(text: mark.text, color: mark.color) }
+                    if let place, state == .plain { StateChip(text: "Up next \(place)", color: accent.fill) }
+                    if print.remaining, print.cards != nil { Image(systemName: "sdcard.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("On the SD card") }
                     Text(facts).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let folder {
@@ -864,7 +1237,7 @@ private struct PrintRow<Menu: View>: View {
 
     private var mark: (text: String, color: Color)? {
         switch state {
-        case .printing(let progress): return (progress.map { "Printing \($0)%" } ?? "Printing", accent.fill)
+        case .printing: return nil
         case .sending: return ("Sending", accent.fill)
         case .next: return ("Next", accent.fill)
         case .queued: return ("In queue", .secondary)
@@ -922,9 +1295,11 @@ private struct PrintPicture: View {
 /// Where the run is, and the one thing it needs.
 private struct RunCard: View {
     @ObservedObject var library: PrintLibrary
+    @ObservedObject var connection: PrinterConnection
     let run: PrintLibrary.Run
-    let status: PrinterStatus?
     let onOpenDevice: () -> Void
+
+    private var status: PrinterStatus? { connection.status }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1007,9 +1382,9 @@ private struct RunCard: View {
     }
 }
 
-/// How many prints are left, for the tab's badge.
+/// How many are in the list of what comes next, for the tab's badge.
 public struct RemainingPrints: DynamicProperty {
     @ObservedObject private var library = BambuHub.shared.library
     public init() {}
-    public var count: Int { library.remaining.count }
+    public var count: Int { library.listed.count }
 }

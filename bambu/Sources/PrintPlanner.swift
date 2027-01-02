@@ -27,21 +27,21 @@ enum PlanTime {
 /// "All done Thu 4:30 am", which opens the planner.
 struct PlannerRow: View {
     @ObservedObject var library: PrintLibrary
-    let status: PrinterStatus?
+    @ObservedObject var connection: PrinterConnection
     let prints: [SavedPrint]
     private var times = PlannerTimes()
     let onOpen: () -> Void
 
-    init(library: PrintLibrary, status: PrinterStatus?, prints: [SavedPrint], onOpen: @escaping () -> Void) {
+    init(library: PrintLibrary, connection: PrinterConnection, prints: [SavedPrint], onOpen: @escaping () -> Void) {
         self.library = library
-        self.status = status
+        self.connection = connection
         self.prints = prints
         self.onOpen = onOpen
     }
 
     var body: some View {
         TimelineView(.everyMinute) { context in
-            let from = planStart(status, library, gap: times.gap, now: context.date)
+            let from = planStart(connection.status, library, gap: times.gap, now: context.date)
             let steps = PrintPlan(prints, printing: from.printing, gap: times.gap).all(from: from.start)
             Button(action: onOpen) {
                 HStack(spacing: 12) {

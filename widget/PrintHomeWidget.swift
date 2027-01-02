@@ -95,7 +95,7 @@ struct HomeView: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Image(systemName: "cube.fill").foregroundStyle(.cyan)
-                Text("Open PrintDeck once").font(.headline)
+                Text("Open 3D Pro once").font(.headline)
                 if family != .accessoryRectangular {
                     Text("Still empty? See Settings › Alerts & background.").font(.caption).foregroundStyle(.secondary)
                 }

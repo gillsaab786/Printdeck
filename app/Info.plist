@@ -21,11 +21,11 @@
 		<true/>
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Keeps PrintDeck open during a print, if you turn it on. Your location is not used or kept.</string>
+	<string>Keeps 3D Pro open during a print, if you turn it on. Your location is not used or kept.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Keeps PrintDeck open during a print, if you turn it on. Your location is not used or kept.</string>
+	<string>Keeps 3D Pro open during a print, if you turn it on. Your location is not used or kept.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>PrintDeck reaches your 3D printers on the local network to show their pages, send them G-code and find them.</string>
+	<string>3D Pro reaches your 3D printers on the local network to show their pages, send them G-code and find them.</string>
 	<!-- The Bonjour services the printer dialog's Browse looks for through the
 	     system's mDNS: OctoPrint's, which the hosts built on it announce too
 	     (BrowsePrintHostsUseCase.lookup()). -->

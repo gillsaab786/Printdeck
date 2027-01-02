@@ -20,6 +20,13 @@ struct SavedPrint: Codable, Identifiable, Equatable {
     var copies = 1
     var copiesDone = 0
     var folder: UUID?
+    /// The saved models on its plate; none for a plate of something else. Not in the lists of version 1.6.0.
+    var sources: [UUID]?
+    /// Its names on the printer's SD card, and those of them already counted as printed.
+    var cards: [String]?
+    var cardsDone: [String]?
+    /// Kept because it was sent from Preview, not because one asked to save it.
+    var auto: Bool?
 
     /// Among the ones still to print. One printed before is again, once asked for.
     var remaining: Bool { outcome != .printed }
@@ -47,6 +54,20 @@ struct SavedModel: Codable, Identifiable, Equatable {
     var sliced = 0
     /// Not in the lists of version 1.3.0.
     var estimate: ModelEstimate?
+    /// The same for other settings, so that going back to them costs nothing.
+    var kept: [ModelEstimate]?
+    /// How often it was printed, when last, and whether it is wanted once more.
+    var printed: Int?
+    var printedAt: Date?
+    var again: Bool?
+    /// Its picture was drawn, or could not be.
+    var drawn: Bool?
+
+    var done: Bool { (printed ?? 0) > 0 && again != true }
+
+    func estimate(with settings: PrintSettings) -> ModelEstimate? {
+        estimate?.settings == settings ? estimate : kept?.first { $0.settings == settings }
+    }
 
     /// Width, depth and height in millimetres as it was drawn; empty for a file that could not be read.
     var size: [Double]?
@@ -55,6 +76,32 @@ struct SavedModel: Codable, Identifiable, Equatable {
     var estimable: Bool { ["STL", "OBJ", "AMF", "STEP", "STP"].contains(kind) }
 
     var kind: String { (file as NSString).pathExtension.uppercased() }
+}
+
+/// One line of the list of what to print next.
+enum ListItem: Identifiable, Equatable {
+    case print(SavedPrint), model(SavedModel)
+
+    var id: UUID {
+        switch self {
+        case .print(let print): print.id
+        case .model(let model): model.id
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .print(let print): print.name
+        case .model(let model): model.name
+        }
+    }
+
+    var folder: UUID? {
+        switch self {
+        case .print(let print): print.folder
+        case .model(let model): model.folder
+        }
+    }
 }
 
 /// The saved prints in their order, and the run through the chosen ones.
@@ -82,9 +129,9 @@ final class PrintLibrary: ObservableObject {
     @Published private(set) var prints: [SavedPrint] = []
     @Published private(set) var folders: [PrintFolder] = []
     @Published private(set) var models: [SavedModel] = []
-    /// Which parts the slicer found to fit on one plate.
-    @Published private(set) var answers = FitAnswers()
     @Published private(set) var run: Run?
+    /// What to print next, of any folder, in this order: prints and models by their ids.
+    @Published private(set) var list: [UUID] = []
     @Published var problem: String?
     /// A folder just saved, which the Prints tab opens at once.
     var opening: UUID?
@@ -97,6 +144,8 @@ final class PrintLibrary: ObservableObject {
     /// The job read from the current print's file.
     private var jobID: UUID?
     private var starting: Task<Void, Never>?
+    /// The print handed to the Device tab, which one starts there.
+    private var direct: (print: UUID, job: UUID, file: String?)?
 
     init(hub: BambuHub) {
         self.hub = hub
@@ -150,6 +199,8 @@ final class PrintLibrary: ObservableObject {
         var run: Run?
         /// Not in the lists of version 1.2.0.
         var models: [SavedModel]?
+        /// Not in those of 1.6.0.
+        var list: [UUID]?
     }
 
     private static var index: URL { folder.appending(path: "index.json") }
@@ -161,17 +212,42 @@ final class PrintLibrary: ObservableObject {
         models = (index.models ?? []).filter { FileManager.default.fileExists(atPath: Self.file($0).path(percentEncoded: false)) }
         run = index.run
         // The app was closed before the printer took the print: nothing goes on by itself.
-        if run?.stage == .sending { hold("PrintDeck was closed before this print started.") }
+        if run?.stage == .sending { hold("3D Pro was closed before this print started.") }
         if let current = run?.current, print(current) == nil { run = nil }
+        findSources()
+        list = (index.list ?? []).filter { item($0) != nil }
+        if let data = try? Data(contentsOf: Self.fits), let kept = try? JSONDecoder().decode([String: FitAnswers].self, from: data) { fitted = kept }
+    }
+
+    /// Prints of an older version know their models by the name only.
+    private func findSources() {
+        for index in prints.indices where prints[index].sources == nil {
+            let print = prints[index]
+            guard let model = models.firstIndex(where: { $0.name == print.name && $0.folder == print.folder }) else {
+                prints[index].sources = []
+                continue
+            }
+            prints[index].sources = [models[model].id]
+            if print.timesPrinted > 0 || !print.remaining {
+                models[model].printed = max(1, print.timesPrinted)
+                models[model].printedAt = print.finished
+                models[model].again = print.remaining ? true : nil
+            }
+        }
     }
 
     private func keep() {
-        guard let data = try? JSONEncoder().encode(Index(prints: prints, folders: folders, run: run, models: models)) else { return }
+        guard let data = try? JSONEncoder().encode(Index(prints: prints, folders: folders, run: run, models: models, list: list)) else { return }
         try? data.write(to: Self.index, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     /// Copies a sliced plate into the app. Tells what is wrong with it, or nil.
     func add(_ source: URL, name: String, folder: UUID? = nil) async -> String? {
+        if case .failure(let error) = await store(source, name: name, folder: folder) { return error.localizedDescription }
+        return nil
+    }
+
+    private func store(_ source: URL, name: String, folder: UUID?, sources: [UUID] = []) async -> Result<UUID, Error> {
         let id = UUID()
         let title = Self.title(name)
         let result = await Task.detached(priority: .userInitiated) { () -> Result<SavedPrint, Error> in
@@ -198,11 +274,12 @@ final class PrintLibrary: ObservableObject {
         switch result {
         case .success(var print):
             print.folder = folder.flatMap { id in folders.contains { $0.id == id } ? id : nil }
+            print.sources = sources
             prints.append(print)
             keep()
-            return nil
+            return .success(id)
         case .failure(let error):
-            return error.localizedDescription
+            return .failure(error)
         }
     }
 
@@ -247,6 +324,7 @@ final class PrintLibrary: ObservableObject {
     /// The ids go with the files; a file that cannot be read keeps all of them out.
     func addModels(_ files: [(url: URL, name: String)], project: String? = nil, folder: UUID? = nil) async -> Result<[SavedModel], Error> {
         var made: [(URL, SavedModel)] = []
+        let known = models
         for file in files {
             made.append((file.url, SavedModel(name: Self.title(ofModel: file.name), file: (file.name as NSString).lastPathComponent, bytes: 0)))
         }
@@ -262,6 +340,14 @@ final class PrintLibrary: ObservableObject {
                     try FileManager.default.copyItem(at: source, to: target)
                     var model = model
                     model.bytes = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    // The same part saved before: what slicing it told holds for this one too.
+                    if let same = known.first(where: { $0.bytes == model.bytes && $0.kind == model.kind && $0.size != nil
+                        && FileManager.default.contentsEqual(atPath: Self.file($0).path(percentEncoded: false), andPath: target.path(percentEncoded: false)) }) {
+                        model.size = same.size
+                        model.estimate = same.estimate
+                        model.kept = same.kept
+                        if same.drawn == true, (try? FileManager.default.copyItem(at: Self.picture(same.id), to: Self.picture(model.id))) != nil { model.drawn = true }
+                    }
                     saved.append(model)
                 }
                 return .success(saved)
@@ -314,19 +400,48 @@ final class PrintLibrary: ObservableObject {
             estimate.grams = grams
             estimate.meters = meters
         }
-        change(model: id) { $0.estimate = estimate }
+        change(model: id) {
+            var others = ($0.kept ?? []).filter { $0.settings != settings }
+            if let old = $0.estimate, old.settings != settings { others.insert(old, at: 0) }
+            $0.kept = others.isEmpty ? nil : Array(others.prefix(8))
+            $0.estimate = estimate
+        }
     }
 
-    func measured(_ id: UUID, _ size: [Double]) { change(model: id) { $0.size = size } }
+    nonisolated static func picture(_ model: UUID) -> URL { home(model).appending(path: "picture.png") }
 
-    func fitting(_ parts: Set<UUID>, _ answer: Bool?, context: Int) {
-        if answers.context != context { answers = FitAnswers(context: context) }
-        answers.told(parts, answer)
+    func measured(_ id: UUID, _ shape: PartShape?) {
+        guard models.contains(where: { $0.id == id }) else { return }
+        if let picture = shape?.picture { try? picture.write(to: Self.picture(id), options: .atomic) }
+        change(model: id) {
+            if let size = shape?.size { $0.size = size } else if $0.size == nil { $0.size = [] }
+            $0.drawn = true
+        }
+    }
+
+    /// Which parts the slicer found to fit on one plate, by what it was found with; kept over a restart.
+    private var fitted: [String: FitAnswers] = [:]
+    private static var fits: URL { folder.appending(path: "fits.json") }
+
+    func answers(_ context: String) -> FitAnswers { fitted[context] ?? FitAnswers() }
+
+    func fitting(_ parts: Set<UUID>, _ answer: Bool?, context: String) {
+        objectWillChange.send()
+        if fitted[context] == nil, fitted.count >= 6, let old = fitted.keys.first { fitted[old] = nil }
+        fitted[context, default: FitAnswers()].told(parts, answer)
+        keepFits()
+    }
+
+    private func keepFits() {
+        if let data = try? JSONEncoder().encode(fitted) { try? data.write(to: Self.fits, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
 
     /// Has them worked out anew, for settings changed under the same names.
     func forgetEstimates(_ ids: [UUID]) {
-        for index in models.indices where ids.contains(models[index].id) { models[index].estimate = nil }
+        for index in models.indices where ids.contains(models[index].id) {
+            models[index].estimate = nil
+            models[index].kept = nil
+        }
         keep()
     }
 
@@ -335,6 +450,9 @@ final class PrintLibrary: ObservableObject {
     func delete(model id: UUID) {
         models.removeAll { $0.id == id }
         preparing.removeAll { $0 == id }
+        list.removeAll { $0 == id }
+        for context in fitted.keys { fitted[context]?.forget(id) }
+        keepFits()
         try? FileManager.default.removeItem(at: Self.home(id))
         keep()
     }
@@ -344,12 +462,176 @@ final class PrintLibrary: ObservableObject {
 
     /// Saves the plate that was sliced, by the name and in the folder of the model on it.
     func addPlate(_ source: URL, name: String) async -> String? {
+        if case .failure(let error) = await savePlate(source, name: name) { return error.localizedDescription }
+        return nil
+    }
+
+    /// In the list, the print takes the place of the models it is made of.
+    func savePlate(_ source: URL, name: String, auto: Bool = false) async -> Result<UUID, Error> {
         let on = preparing.compactMap { id in models.first { $0.id == id } }
         let places = Set(on.map(\.folder))
         let title = on.isEmpty ? Self.title(ofPlate: name) : on.count == 1 ? on[0].name : "\(on[0].name) + \(on.count - 1) more"
-        let problem = await add(source, name: title, folder: places.count == 1 ? on[0].folder : nil)
-        if problem == nil { for model in on { change(model: model.id) { $0.sliced += 1 } } }
-        return problem
+        let result = await store(source, name: title, folder: places.count == 1 ? on[0].folder : nil, sources: on.map(\.id))
+        guard case .success(let id) = result else { return result }
+        for model in on { change(model: model.id) { $0.sliced += 1 } }
+        if auto { change(id) { $0.auto = true } }
+        let ids = Set(on.map(\.id))
+        if let place = list.firstIndex(where: ids.contains) {
+            list[place] = id
+            list.removeAll(where: ids.contains)
+            inOrder()
+        }
+        return result
+    }
+
+    // MARK: The list of what comes next
+
+    func item(_ id: UUID) -> ListItem? { print(id).map(ListItem.print) ?? models.first { $0.id == id }.map(ListItem.model) }
+
+    var listed: [ListItem] { list.compactMap(item) }
+
+    func place(_ id: UUID) -> Int? { list.firstIndex(of: id).map { $0 + 1 } }
+
+    /// A print of this model alone, which saves slicing it again.
+    private func plate(of model: UUID) -> SavedPrint? { prints.last { $0.sources == [model] } }
+
+    /// A print that waits has this model on its plate.
+    func sliced(_ model: UUID) -> Bool { prints.contains { $0.remaining && $0.sources?.contains(model) == true } }
+
+    /// Puts them at the end of the list. What was printed before is wanted once more then.
+    func addToList(_ ids: [UUID]) {
+        for id in ids {
+            var id = id
+            if let model = models.first(where: { $0.id == id }) {
+                if model.done { change(model: id) { $0.again = true } }
+                if let plate = plate(of: id) { id = plate.id }
+            }
+            if let print = print(id), !print.remaining { printAgain(id) }
+            if !list.contains(id) { list.append(id) }
+        }
+        inOrder()
+    }
+
+    /// Off the list only; the print or model itself stays.
+    func takeOffList(_ id: UUID) {
+        list.removeAll { $0 == id }
+        keep()
+    }
+
+    func clearList() {
+        list = []
+        keep()
+    }
+
+    func moveList(from source: IndexSet, to destination: Int) {
+        let moved = source.map { list[$0] }
+        let target = destination - source.filter { $0 < destination }.count
+        for index in source.sorted(by: >) { list.remove(at: index) }
+        list.insert(contentsOf: moved, at: target)
+        inOrder()
+    }
+
+    /// The prints that wait go in the list's order, and before all others: so a run does too.
+    private func inOrder() {
+        let first = list.compactMap(print)
+        let ids = Set(first.map(\.id))
+        prints = first + prints.filter { !ids.contains($0.id) }
+        keep()
+    }
+
+    // MARK: Printed
+
+    /// Counts the models on the plate of a print that is done, and takes them all off the list.
+    private func count(_ print: SavedPrint) {
+        let ids = print.sources ?? []
+        for id in ids {
+            change(model: id) {
+                $0.printed = ($0.printed ?? 0) + max(1, print.copies)
+                $0.printedAt = Date()
+                $0.again = nil
+            }
+        }
+        list.removeAll { $0 == print.id || ids.contains($0) }
+        keep()
+    }
+
+    func markPrinted(model id: UUID) {
+        change(model: id) {
+            $0.printed = ($0.printed ?? 0) + 1
+            $0.printedAt = Date()
+            $0.again = nil
+        }
+        list.removeAll { $0 == id }
+        keep()
+    }
+
+    /// For one marked by mistake.
+    func markLeft(model id: UUID) {
+        change(model: id) {
+            $0.printed = nil
+            $0.printedAt = nil
+            $0.again = nil
+        }
+    }
+
+    // MARK: Prints sent from Preview
+
+    /// The print the Device tab is to start: found in the printer's reports, so that it is counted once it is done.
+    func hand(_ id: UUID, job: UUID) {
+        if let old = direct?.print, old != id { dropUnused(old) }
+        direct = (id, job, nil)
+    }
+
+    /// One that was kept by itself and never started makes room for the next.
+    private func dropUnused(_ id: UUID) {
+        guard let print = print(id), print.auto == true, print.timesPrinted == 0, print.outcome == .waiting, print.cards == nil,
+              !list.contains(id), run?.current != id, connection.uploadingJobID == nil else { return }
+        delete(id)
+    }
+
+    /// It lies on the SD card by this name.
+    func sent(_ id: UUID, as card: String) {
+        change(id) {
+            $0.cards = (($0.cards ?? []) + [card]).suffix(6)
+            $0.auto = nil
+        }
+    }
+
+    private static func same(_ a: String, _ b: String) -> Bool { stem(a) == stem(b) }
+    private static func stem(_ name: String) -> String {
+        ((name as NSString).lastPathComponent).lowercased().replacingOccurrences(of: "(\\.gcode)?(\\.3mf)?$", with: "", options: .regularExpression)
+    }
+
+    /// A print that runs without the queue having started it: from the Device tab, or from the SD card on the printer.
+    private func adopt(_ id: UUID, file: String?) {
+        if print(id)?.remaining == false { printAgain(id) }
+        var pending = run?.pending ?? []
+        if run?.stage == .stopped, let current = run?.current { pending.insert(current) }
+        pending.remove(id)
+        run = Run(pending: pending, current: id, stage: .printing, file: file)
+        change(id) { $0.auto = nil }
+    }
+
+    private func recognise(_ status: Report) {
+        guard run == nil || run?.stage == .clearPlate, let file = status.file,
+              let print = prints.first(where: { $0.cards?.contains { Self.same($0, file) } == true }) else { return }
+        if status.inProgress {
+            adopt(print.id, file: file)
+        } else if status.state == "FINISH", print.remaining, print.cardsDone?.contains(where: { Self.same($0, file) }) != true {
+            // It ran to its end while the app was closed.
+            finish(print.id, file: file)
+        }
+    }
+
+    private func finish(_ id: UUID, file: String?) {
+        change(id) {
+            $0.copiesDone += 1
+            $0.timesPrinted += 1
+            $0.finished = Date()
+            $0.outcome = $0.copiesDone >= $0.copies ? .printed : .waiting
+            if let card = $0.cards?.first(where: { card in file.map { Self.same(card, $0) } ?? false }) { $0.cardsDone = ($0.cardsDone ?? []) + [card] }
+        }
+        if let print = print(id), !print.remaining { count(print) }
     }
 
     // MARK: Editing
@@ -373,11 +655,13 @@ final class PrintLibrary: ObservableObject {
         print.copies = 1
         print.copiesDone = 0
         prints.append(print)
+        for model in print.sources ?? [] { change(model: model) { if $0.done { $0.again = true } } }
         keep()
     }
 
     func markPrinted(_ id: UUID) {
         guard run?.current != id else { return }
+        defer { if let print = print(id) { count(print) } }
         change(id) {
             $0.outcome = .printed
             $0.finished = Date()
@@ -417,6 +701,10 @@ final class PrintLibrary: ObservableObject {
         shown.insert(contentsOf: moved, at: target)
         for (place, print) in zip(places, shown) { order[place] = print }
         prints = order + prints.filter { !$0.remaining }
+        // The list goes along.
+        let places = list.indices.filter { self.print(list[$0]) != nil }
+        let listedPrints = prints.map(\.id).filter(Set(list).contains)
+        for (place, id) in zip(places, listedPrints) { list[place] = id }
         keep()
     }
 
@@ -458,10 +746,12 @@ final class PrintLibrary: ObservableObject {
 
     func put(_ id: UUID, in folder: UUID?) { change(id) { $0.folder = folder } }
 
-    /// How far a folder is, each copy counted, and each model that is still to slice.
-    func progress(of folder: UUID) -> (done: Int, total: Int) {
-        let unsliced = models.filter { $0.folder == folder && $0.sliced == 0 }.count
-        return prints.filter { $0.folder == folder }.reduce((0, unsliced)) { sum, print in
+    /// How far a folder, or everything, is: each model, and each copy of a print of something else.
+    func progress(of folder: UUID?) -> (done: Int, total: Int) {
+        let models = models.filter { folder == nil || $0.folder == folder }
+        let ids = Set(models.map(\.id))
+        let others = prints.filter { (folder == nil || $0.folder == folder) && ids.isDisjoint(with: $0.sources ?? []) }
+        return others.reduce((models.filter(\.done).count, models.count)) { sum, print in
             let done = print.remaining ? print.copiesDone : max(print.copies, print.copiesDone)
             return (sum.0 + done, sum.1 + done + print.copiesLeft)
         }
@@ -470,6 +760,7 @@ final class PrintLibrary: ObservableObject {
     func delete(_ id: UUID) {
         guard run?.current != id else { return }
         prints.removeAll { $0.id == id }
+        list.removeAll { $0 == id }
         run?.pending.remove(id)
         try? FileManager.default.removeItem(at: Self.file(id))
         keep()
@@ -623,6 +914,12 @@ final class PrintLibrary: ObservableObject {
 
     /// Every report of the printer. Returns the text for the "finished" notification of a run's print.
     func follow(_ status: PrinterStatus) -> String? {
+        if let direct, connection.confirmedStartedJobID == direct.job, status.isPrintInProgress, run?.stage != .printing, run?.stage != .sending,
+           direct.file == nil || direct.file == status.file, print(direct.print) != nil {
+            self.direct?.file = status.file
+            adopt(direct.print, file: status.file)
+            jobID = direct.job
+        }
         advance(Report(
             state: status.state, file: status.file, inProgress: status.isPrintInProgress,
             startedHere: jobID != nil && connection.confirmedStartedJobID == jobID,
@@ -631,6 +928,7 @@ final class PrintLibrary: ObservableObject {
     }
 
     func advance(_ status: Report) -> String? {
+        recognise(status)
         guard let run, let id = run.current else { return nil }
         if run.stage == .sending || run.stage == .stopped {
             // Started, by the run or by hand on the Device tab.
@@ -648,12 +946,7 @@ final class PrintLibrary: ObservableObject {
         let ours = run.file == nil || status.file == nil || status.file == run.file
         switch status.state {
         case "FINISH" where ours:
-            change(id) {
-                $0.copiesDone += 1
-                $0.timesPrinted += 1
-                $0.finished = Date()
-                $0.outcome = $0.copiesDone >= $0.copies ? .printed : .waiting
-            }
+            finish(id, file: status.file)
             let done = print(id)
             let name = (done?.name ?? "The print") + (done.map { $0.copies > 1 ? " (\($0.copiesDone) of \($0.copies))" : "" } ?? "")
             jobID = nil
@@ -667,12 +960,12 @@ final class PrintLibrary: ObservableObject {
             self.run?.stage = .clearPlate
             keep()
             let time = next.minutes.map { " (\(PrintTime.text($0)))" } ?? ""
-            return "\(name) is finished. Clear the plate, then open PrintDeck to start \(next.name)\(time)."
+            return "\(name) is finished. Clear the plate, then open 3D Pro to start \(next.name)\(time)."
         case "FAILED" where ours:
             let stopped = status.stoppedHere
             settle(id, stopped ? .stopped : .failed, stopped ? "The print was stopped." : "The print failed. Check the printer.")
         default:
-            settle(id, .unknown, "PrintDeck lost track of this print. Mark it as printed if it finished.")
+            settle(id, .unknown, "3D Pro lost track of this print. Mark it as printed if it finished.")
         }
         return nil
     }

@@ -15,11 +15,13 @@ public final class FitTogetherUseCase: Sendable {
         self.sceneFiles = sceneFiles
     }
 
-    /// The size of a model as it was drawn; null when it cannot be read.
-    public func size(_ file: ModelPath, profiles: SlicingProfileSelection) async -> ModelDimensions? {
+    /// The size of a model as it was drawn; null when it cannot be read. [look] gets the file of its
+    /// triangles, which goes afterwards.
+    public func size(_ file: ModelPath, profiles: SlicingProfileSelection, look: (ScenePath) -> Void = { _ in }) async -> ModelDimensions? {
         let mesh = sceneFiles.newObjectMesh()
         defer { sceneFiles.deleteObjectMesh(mesh: mesh) }
         guard case .success(let found) = await inspectModel(.localFile(.init(path: file)), profiles, mesh, []) else { return nil }
+        look(mesh)
         return found.inspection.dimensions
     }
 

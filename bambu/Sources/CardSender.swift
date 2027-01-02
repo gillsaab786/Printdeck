@@ -8,8 +8,8 @@ final class CardSender: ObservableObject {
     struct Item {
         let file: URL
         let name: String
-        /// A temporary file goes with its item.
-        let retained: ModelFile?
+        /// The saved print it is.
+        var print: UUID?
     }
 
     enum Stage: Equatable {
@@ -126,6 +126,7 @@ final class CardSender: ObservableObject {
         let name = Self.cardName(item.name, taken: names)
         if let problem = await connection.store(job, as: name) { return problem }
         names.insert(name)
+        if let print = item.print { hub.library.sent(print, as: name) }
         return nil
     }
 

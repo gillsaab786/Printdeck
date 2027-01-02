@@ -30,15 +30,22 @@ struct PlatePart: Hashable {
 }
 
 /// What the slicer said of parts laid on one plate. Less than what fits fits too, and more than what does not, does not.
-struct FitAnswers: Equatable {
-    /// What they were found with; other settings or another plate ask anew.
-    var context: Int?
+struct FitAnswers: Equatable, Codable {
     private(set) var fitting: Set<Set<UUID>> = []
     private(set) var tooMany: Set<Set<UUID>> = []
     /// Asked without an answer, and not again.
     private(set) var unanswered: Set<Set<UUID>> = []
 
-    var count: Int { fitting.count + tooMany.count + unanswered.count }
+    func count(among parts: Set<UUID>) -> Int {
+        [fitting, tooMany, unanswered].reduce(0) { $0 + $1.filter { $0.isSubset(of: parts) }.count }
+    }
+
+    /// A part that is gone: what fitted with it still fits, what did not says nothing any more.
+    mutating func forget(_ part: UUID) {
+        fitting = Set(fitting.map { $0.subtracting([part]) }.filter { $0.count > 1 })
+        tooMany = tooMany.filter { !$0.contains(part) }
+        unanswered = unanswered.filter { !$0.contains(part) }
+    }
 
     func fits(_ parts: Set<UUID>) -> Bool? {
         if fitting.contains(where: { $0.isSuperset(of: parts) }) { return true }
@@ -159,7 +166,7 @@ struct PlatePlan: Equatable {
         let several = plates.filter { $0.parts.count > 1 }.sorted { a, b in seed.contains(where: a.parts.contains) && !seed.contains(where: b.parts.contains) }
         if let plate = several.first(where: { answers.open(Set($0.parts)) }) { return Set(plate.parts) }
         // Outlines may lock into each other where boxes do not: tried for the parts of the emptier plates.
-        guard known.count <= 24, answers.count < 60 else { return nil }
+        guard known.count <= 24, answers.count(among: Set(known.keys)) < 60 else { return nil }
         for (index, plate) in plates.enumerated() {
             for other in plates[(index + 1)...] {
                 for part in other.parts where !kept.contains(part) {

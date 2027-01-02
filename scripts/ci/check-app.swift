@@ -18,6 +18,30 @@ import WidgetKit
     var body: some Scene { WindowGroup { Page().preferredColorScheme(.dark) } }
 }
 
+/// A step, in the slicer's own file of triangles.
+enum SelfTestMesh {
+    static let picture: Data? = {
+        var data = Data("OMSH".utf8)
+        func add(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        var points: [(Float, Float, Float)] = [], sides: [(UInt32, UInt32, UInt32)] = []
+        for (x, y, z, w, d, h) in [(0, 0, 0, 60, 60, 10), (0, 30, 10, 60, 30, 25)] as [(Float, Float, Float, Float, Float, Float)] {
+            let first = UInt32(points.count)
+            for i in 0..<8 { points.append((x + (i & 4 != 0 ? w : 0), y + (i & 2 != 0 ? d : 0), z + (i & 1 != 0 ? h : 0))) }
+            for (a, b, c) in [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)] as [(UInt32, UInt32, UInt32)] {
+                sides.append((first + a, first + b, first + c))
+            }
+        }
+        add(1)
+        add(UInt32(points.count))
+        add(UInt32(sides.count))
+        for (x, y, z) in points { for value in [x, y, z] { add(value.bitPattern) } }
+        for (a, b, c) in sides { for value in [a, b, c] { add(value) } }
+        let file = URL.temporaryDirectory.appending(path: "step.mesh")
+        try? data.write(to: file)
+        return PartPicture.draw(mesh: file)
+    }()
+}
+
 struct Page: View {
     @State private var tab = UserDefaults.standard.integer(forKey: "page")
 
@@ -25,7 +49,7 @@ struct Page: View {
         #if DEBUG
         if tab == 9 { PrinterDemoView() } else if tab == 6 {
             PrintPlanner(library: BambuHub.shared.library, connection: BambuHub.shared.connection, prints: BambuHub.shared.library.remaining) { _ in }
-        } else if tab == 7 { WidgetLooks() } else { tabs }
+        } else if tab == 8 { PrintsTab(page: .list).environment(\.tabBarRoom, PhoneTabBar.height) } else if tab == 7 { WidgetLooks() } else { tabs }
         #else
         tabs
         #endif
@@ -39,7 +63,7 @@ struct Page: View {
                 PrintsTab(onOpenDevice: {}, settings: PrintSettings(printer: "A1", process: "0.20mm Standard @BBL A1", filament: "Bambu PETG Basic @BBL A1", plate: "PEI"),
                           setup: PlateSetup(filaments: [PlateSetup.Filament(name: "Bambu PLA Basic @BBL A1", color: "#FF6A13")], byObject: false),
                           bed: PlateBed(width: 256, depth: 256, height: 256, gap: 5, turns: false),
-                          size: { file in file.lastPathComponent.hasPrefix("P1") ? [60, 60, 4] : [80, 40, 4] }, fits: { _ in true },
+                          shape: { file in PartShape(size: file.lastPathComponent.hasPrefix("P1") ? [60, 60, 4] : [80, 40, 4], picture: SelfTestMesh.picture) }, fits: { _ in true },
                           estimate: { _, progress in
                               progress(0.4)
                               try? await Task.sleep(for: .seconds(60))
@@ -326,6 +350,64 @@ struct WidgetLooks: View {
         library.prepare([])
         check(await library.addPlate(plate, name: "Cube") == nil && library.prints.last?.name == "Cube" && library.prints.last?.folder == nil, "another plate")
         if let cube = library.prints.last { library.delete(cube.id) }
+        // The list of what comes next, of parts and prints from anywhere.
+        let (one, two) = (saved[0].id, saved[1].id)
+        let ready = library.prints.last!.id
+        check(library.prints.last?.sources == [one] && library.sliced(one) && !library.sliced(two), "the print knows its part")
+        library.addToList([two, one])
+        check(library.list == [two, ready], "a part that is sliced goes by its print")
+        library.addToList([two])
+        check(library.list.count == 2 && library.place(two) == 1, "each once")
+        library.moveList(from: IndexSet(integer: 1), to: 0)
+        check(library.list == [ready, two] && library.remaining.first?.id == ready, "in another order, and a run goes by it")
+        check(Library(hub: .shared).list == library.list, "the list kept")
+        // Slicing what is listed puts the print in its place.
+        library.prepare([two])
+        check(await library.addPlate(plate, name: "x") == nil, "slice the second")
+        let second = library.prints.first { $0.sources == [two] }!.id
+        check(library.list == [ready, second], "the print for the part")
+        // It is printed: counted, off the list, and the part done.
+        typealias Report = PrintLibrary.Report
+        library.begin([ready])
+        _ = library.advance(Report(state: "RUNNING", file: "r", inProgress: true, startedHere: true))
+        _ = library.advance(Report(state: "FINISH", file: "r", inProgress: false, startedHere: false))
+        check(library.list == [second] && library.models.first { $0.id == one }?.done == true && library.progress(of: place) == (1, 2), "printed, one left")
+        // From the SD card, started on the printer.
+        library.sent(second, as: "P2-tile-200-3Jan-0712.gcode.3mf")
+        _ = library.advance(Report(state: "RUNNING", file: "someone-else", inProgress: true, startedHere: false))
+        check(library.run == nil, "another print is not ours")
+        _ = library.advance(Report(state: "RUNNING", file: "P2-tile-200-3Jan-0712", inProgress: true, startedHere: false))
+        check(library.run?.current == second && library.run?.stage == .printing, "known by its name on the card")
+        _ = library.advance(Report(state: "FINISH", file: "P2-tile-200-3Jan-0712", inProgress: false, startedHere: false))
+        check(library.run == nil && library.list.isEmpty && library.progress(of: place) == (2, 2), "all printed")
+        for _ in 0..<5 { _ = library.advance(Report(state: "FINISH", file: "P2-tile-200-3Jan-0712", inProgress: false, startedHere: false)) }
+        check(library.print(second)?.timesPrinted == 1, "counted once")
+        // Again: back on the list, by the print there is, and left once more.
+        library.addToList([two])
+        check(library.list == [second] && library.print(second)?.remaining == true && library.progress(of: place) == (1, 2), "once more")
+        for _ in 0..<5 { _ = library.advance(Report(state: "FINISH", file: "P2-tile-200-3Jan-0712", inProgress: false, startedHere: false)) }
+        check(library.print(second)?.remaining == true, "the old end does not count again")
+        library.takeOffList(second)
+        check(library.list.isEmpty && library.print(second) != nil, "off the list only")
+        library.rename(model: two, to: "  Tile ")
+        library.renameFolder(place, to: "Vent")
+        check(library.models.first { $0.id == two }?.name == "Tile" && library.folders.first { $0.id == place }?.name == "Vent", "renamed")
+        // What slicing told is kept: for other settings, for the same file saved again, and over a restart.
+        library.estimated(one, .found(seconds: 1_200, grams: 20, meters: 7), with: pla)
+        library.estimated(one, .found(seconds: 4_290, grams: 34.4, meters: 11.42), with: petg)
+        check(library.models.first { $0.id == one }?.estimate(with: pla)?.minutes == 20, "kept for other settings")
+        library.measured(one, PartShape(size: [60, 60, 4], picture: SelfTestMesh.picture))
+        check(SelfTestMesh.picture != nil && FileManager.default.fileExists(atPath: Library.picture(one).path(percentEncoded: false)), "its picture")
+        if case .success(let copies) = await library.addModels(files, project: "Once more"), let extra = copies[0].folder {
+            check(library.models.first { $0.id == copies[0].id }?.estimate(with: petg)?.minutes == 72 && copies[0].drawn == true, "known from before")
+            library.fitting([one, two, copies[0].id], true, context: "c")
+            library.fitting([two, copies[1].id], false, context: "c")
+            library.deleteProject(extra)
+            check(library.answers("c").fits([one, two]) == true && Library(hub: .shared).answers("c") == library.answers("c"), "what fits is kept")
+        }
+        library.markLeft(model: one)
+        library.addToList([two, one])
+        library.addToList(library.remaining.prefix(1).map(\.id))
         // The list as version 1.2.0 wrote it.
         let index = URL.applicationSupportDirectory.appending(path: "PrintDeck/Prints/index.json")
         if let now = try? Data(contentsOf: index), var old = (try? JSONSerialization.jsonObject(with: now)) as? [String: Any] {
@@ -347,7 +429,7 @@ struct WidgetLooks: View {
         check(BambuHub.widgetTitle(first) == "Window-vent-P1-port", "the title without the time")
         let sender = BambuHub.shared.card
         let none = URL.temporaryDirectory.appending(path: "none.gcode.3mf")
-        sender.send([CardSender.Item(file: none, name: "None", retained: nil)])
+        sender.send([CardSender.Item(file: none, name: "None")])
         for _ in 0..<50 where sender.active { try? await Task.sleep(for: .milliseconds(100)) }
         if case .failed = sender.stage { check(sender.items.count == 1, "kept to try again") } else { check(false, "a file that is not there") }
         check(BambuHub.shared.job == nil && BambuHub.shared.connection.uploadingJobID == nil, "nothing left to print")

@@ -186,7 +186,7 @@ public final class BambuHub: ObservableObject {
         // The copy that is on is no longer waiting.
         let on = printing && state?.ended == false ? library.current : nil
         widget.show(PrintSnapshot(
-            printer: model.isEmpty ? "PrintDeck" : model,
+            printer: model.isEmpty ? "3D Pro" : model,
             status: state?.status ?? "Not connected",
             active: state.map { !$0.ended } ?? false, paused: state?.paused ?? false,
             name: on?.name ?? status?.file.map(Self.widgetTitle), progress: state?.progress,
@@ -215,28 +215,39 @@ public final class BambuHub: ObservableObject {
         updateWidget()
     }
 
-    /// The slicer hands over a sliced plate (.gcode.3mf) in a folder of its own, which goes with the job.
+    /// The slicer hands over a sliced plate (.gcode.3mf) in a folder of its own, which goes then. The plate
+    /// is kept in Prints, where it counts as printed once the printer is done with it.
     public func send(_ file: URL, name: String) {
         problem = nil
         readingFile = true
         Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                Result {
-                    let retained = ModelFile(file, cleanup: file.deletingLastPathComponent())
-                    return try PrinterJob(file: file, name: name, retainedFile: retained)
-                }
-            }.value
-            readingFile = false
+            let kept = await library.savePlate(file, name: name, auto: true)
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            defer { readingFile = false }
+            guard case .success(let id) = kept, let print = library.print(id) else {
+                if case .failure(let error) = kept { problem = error.localizedDescription }
+                return
+            }
+            let result = await Task.detached(priority: .userInitiated) { Result { try PrinterJob(file: PrintLibrary.file(id), name: print.name) } }.value
             switch result {
-            case .success(let job): prepare(job)
+            case .success(let job):
+                library.hand(id, job: job.id)
+                prepare(job)
             case .failure(let error): problem = error.localizedDescription
             }
         }
     }
 
-    /// Puts a sliced plate, in a folder of its own that goes with it, on the printer's SD card without starting it.
+    /// Puts a sliced plate, in a folder of its own that goes then, on the printer's SD card without starting it.
     public func sendToCard(_ file: URL, name: String) {
-        card.send([CardSender.Item(file: file, name: name, retained: ModelFile(file, cleanup: file.deletingLastPathComponent()))])
+        Task {
+            let kept = await library.savePlate(file, name: name, auto: true)
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            switch kept {
+            case .success(let id): card.send([CardSender.Item(file: PrintLibrary.file(id), name: library.print(id)?.name ?? name, print: id)])
+            case .failure(let error): library.problem = error.localizedDescription
+            }
+        }
     }
 
     var hasPrinter: Bool { !host.isEmpty && !serial.isEmpty }

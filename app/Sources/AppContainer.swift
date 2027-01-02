@@ -1,5 +1,6 @@
 // Port of :app di/AppContainer.kt of the Android version.
 
+import BambuPrint
 import CoreConcurrency
 import CoreModel
 import DataNotices
@@ -1178,10 +1179,14 @@ final class AppContainer: AboutViewModelFactory {
         return (state, profiles)
     }
 
-    /// Width, depth and height of a model as it was drawn; null when it cannot be read.
-    func size(_ file: URL) async -> ModelDimensions? {
+    /// Width, depth and height of a model as it was drawn, and its picture; null when it cannot be read.
+    func shape(_ file: URL) async -> PartShape? {
         guard let (_, profiles) = await settledPlate() else { return nil }
-        return await fitTogether.size(ModelPath(file.path(percentEncoded: false)), profiles: profiles)
+        var picture: Data?
+        let size = await fitTogether.size(ModelPath(file.path(percentEncoded: false)), profiles: profiles) { mesh in
+            picture = PartPicture.draw(mesh: URL(filePath: mesh.value))
+        }
+        return size.map { PartShape(size: [$0.widthMillimeters, $0.depthMillimeters, $0.heightMillimeters], picture: picture) }
     }
 
     /// Whether the slicer arranges the models on one plate; null when it was not found out.

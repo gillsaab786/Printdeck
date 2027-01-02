@@ -113,5 +113,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
-          gh release create latest PrintDeck.ipa --target "$GITHUB_SHA" --title "PrintDeck build ${{ github.run_number }}" \
+          gh release create latest 3D-Pro.ipa --target "$GITHUB_SHA" --title "3D Pro build ${{ github.run_number }}" \
             --notes "Unsigned IPA for Sideloadly. Commit $GITHUB_SHA."

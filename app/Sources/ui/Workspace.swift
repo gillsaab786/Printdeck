@@ -231,7 +231,7 @@ struct Workspace: View {
             onShowPrints: { showTab(.prints) }
         ))
         .background {
-            Color.clear.alert("PrintDeck", isPresented: Binding(get: { shell.sliceProblem != nil }, set: { if !$0 { shell.sliceProblem = nil } })) {
+            Color.clear.alert("3D Pro", isPresented: Binding(get: { shell.sliceProblem != nil }, set: { if !$0 { shell.sliceProblem = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(shell.sliceProblem ?? "")
@@ -491,9 +491,7 @@ struct Workspace: View {
                         showSidebar(true)
                     },
                     bed: shell.plate.bed,
-                    size: { [container] file in
-                        await container.size(file).map { [$0.widthMillimeters, $0.depthMillimeters, $0.heightMillimeters] }
-                    },
+                    shape: { [container] file in await container.shape(file) },
                     fits: { [container] files in await container.fits(files) },
                     estimate: { [container] file, progress in
                         switch await container.estimate(file, progress: progress) {
@@ -630,7 +628,7 @@ private struct SaveOpenedBar: View {
         .foregroundStyle(theme.colors.accent)
         .background(Color.black.opacity(0.85), in: Capsule())
         .id(opened.number)
-        .alert("PrintDeck", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+        .alert("3D Pro", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(problem ?? "")

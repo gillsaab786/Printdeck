@@ -99,7 +99,7 @@ public struct PrintDeckSettings: View {
         } message: { _ in
             Text("Its IP address and access code are deleted from the app.")
         }
-        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "PrintDeck-backup") { result in
+        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "3D Pro-backup") { result in
             document = nil
             if case .failure(let error) = result { notice = error.localizedDescription }
             if case .success = result { notice = "Backup saved. Keep it private: it holds your printer’s access code." }
@@ -117,7 +117,7 @@ public struct PrintDeckSettings: View {
         }
         // Its own view: two alerts on one view would hide each other.
         .background {
-            Color.clear.alert("PrintDeck", isPresented: Binding(
+            Color.clear.alert("3D Pro", isPresented: Binding(
                 get: { notice != nil }, set: { if !$0 { notice = nil } }
             )) {
                 Button("OK", role: .cancel) {}
@@ -176,7 +176,7 @@ public struct PrintDeckSettings: View {
             } header: {
                 Text("Home Screen")
             } footer: {
-                Text("Hold your Home Screen, tap Edit, then Add Widget, and look for PrintDeck. It shows the time left and the next print.")
+                Text("Hold your Home Screen, tap Edit, then Add Widget, and look for 3D Pro. It shows the time left and the next print.")
             }
             Section {
                 PrintKeepAliveOptions(keepAlive: hub.keepAlive)
@@ -325,7 +325,7 @@ public struct PrintDeckSettings: View {
         hub.restore(backup)
         notice = backup.slicer.isEmpty
             ? "Your printers and settings are back."
-            : "Your printers and settings are back. Close PrintDeck and open it again to load your slicer presets too."
+            : "Your printers and settings are back. Close 3D Pro and open it again to load your slicer presets too."
     }
 
     // MARK: Pieces

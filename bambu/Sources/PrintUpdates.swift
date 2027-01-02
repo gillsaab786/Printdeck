@@ -49,7 +49,7 @@ final class PrintUpdates: ObservableObject {
         let active = status.isPrintInProgress && shown && Self.supportsLiveActivities &&
             ActivityAuthorizationInfo().areActivitiesEnabled
         if shown, !ActivityAuthorizationInfo().areActivitiesEnabled {
-            problem = "Live Activities are off for PrintDeck (iPhone Settings › PrintDeck)."
+            problem = "Live Activities are off for 3D Pro (iPhone Settings › 3D Pro)."
         } else if problem?.hasPrefix("Live Activities") == true {
             problem = nil
         }
@@ -151,7 +151,7 @@ final class PrintUpdates: ObservableObject {
         remindedFinish = finish
         let content = UNMutableNotificationContent()
         content.title = printer
-        content.body = "The print should be finished about now. Open PrintDeck to check."
+        content.body = "The print should be finished about now. Open 3D Pro to check."
         content.sound = .default
         // Two minutes late, so the printer's own "finished" gets there first while the app is running.
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: finish.timeIntervalSinceNow + 120, repeats: false)

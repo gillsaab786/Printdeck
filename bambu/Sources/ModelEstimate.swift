@@ -46,7 +46,7 @@ struct ModelEstimate: Codable, Equatable {
 
     /// All of them printed one by one; how many are known, of the settings asked for.
     static func total(_ models: [SavedModel], _ settings: PrintSettings) -> (known: Int, minutes: Int, grams: Double, meters: Double) {
-        models.compactMap(\.estimate).filter { $0.settings == settings && $0.minutes != nil }
+        models.compactMap { $0.estimate(with: settings) }.filter { $0.minutes != nil }
             .reduce((0, 0, 0, 0)) { ($0.0 + 1, $0.1 + ($1.minutes ?? 0), $0.2 + ($1.grams ?? 0), $0.3 + ($1.meters ?? 0)) }
     }
 }
